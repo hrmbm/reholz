@@ -22,9 +22,13 @@ function extractScripts(sourceHtml) {
 }
 
 function loadPureHelpersFromHtml() {
+  const workRulesMatch = html.match(
+    /function rhNormalizeAnnouncement[\s\S]*?function rhNormalizeWorkRules[\s\S]*?\n\}/
+  );
   const fnMatch = html.match(
     /function rhShouldShowRemainingLeave[\s\S]*?function rhApplyWorkRuleRowMutation[\s\S]*?\n\}/
   );
+  assert.ok(workRulesMatch, 'Work rules & announcement pure functions should exist in index.html');
   assert.ok(fnMatch, 'Pure helper functions should exist in index.html');
   const ctx = {
     RH_STANDARD_AREAS: [
@@ -37,7 +41,7 @@ function loadPureHelpersFromHtml() {
     ]
   };
   vm.createContext(ctx);
-  vm.runInContext(fnMatch[0], ctx);
+  vm.runInContext(fnMatch[0] + '\n' + workRulesMatch[0], ctx);
   return ctx;
 }
 
@@ -589,7 +593,7 @@ test('Secondary homebase Settings UI and PM Pasuruan Extra Transport clause are 
   assert.ok(html.includes('id="rkRulesResetOfficesBtn"'), 'Reset Default Lokasi button exists');
   assert.ok(html.includes('id="rkFormulaExtraTransportPmPasuruan"'), 'PM Pasuruan extra transport rate field exists');
   assert.ok(html.includes('employeeSecondaryOffices'), 'Rules state persists employeeSecondaryOffices');
-  assert.ok(sw.includes('v89-hris-iphone-cancel') && html.includes('v14.11.0-hris-iphone-cancel'), 'Release markers synchronized');
+  assert.ok(sw.includes('v90-hris-checkpoint-announcement') && html.includes('v14.12.0-hris-checkpoint-announcement'), 'Release markers synchronized');
 });
 
 test('rhFindMapEntryByNik and rhResolveEmployeeSecondaryOffices handle NIK case and whitespace tolerance', () => {
@@ -1030,6 +1034,54 @@ test('Checkpoint UI, iPhone PWA/GPS compatibility, sticky table headers, single 
   assert.ok(sql20261203.includes('CREATE OR REPLACE FUNCTION public.rh_get_pending_cancellation_approvals('));
   assert.ok(sql20261203.includes('hr_save_attendance_adjustment'));
   assert.ok(sql20261203.includes("NOTIFY pgrst, 'reload schema';"));
+});
+
+test('rhNormalizeAnnouncement, rhHasActiveAnnouncement, and rhWorkRules handle Superadmin announcement settings', () => {
+  const {
+    rhNormalizeAnnouncement,
+    rhHasActiveAnnouncement,
+    rhDefaultWorkRules,
+    rhNormalizeWorkRules
+  } = loadPureHelpersFromHtml();
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+
+  const emptyAnn = plain(rhNormalizeAnnouncement(null));
+  assert.equal(emptyAnn.active, false);
+  assert.equal(emptyAnn.title, '');
+  assert.equal(rhHasActiveAnnouncement(emptyAnn), false);
+
+  // Active flag without title or content cannot show an empty banner
+  assert.equal(rhHasActiveAnnouncement({ active: true, title: '   ', content: '' }), false);
+
+  const validAnn = plain(rhNormalizeAnnouncement({
+    active: true,
+    title: '  Libur   Nasional  ',
+    content: 'Kantor tutup besok.',
+    updatedAt: '2026-12-01T10:00:00Z',
+    updatedBy: 'Direktur'
+  }));
+  assert.equal(validAnn.active, true);
+  assert.equal(validAnn.title, 'Libur Nasional');
+  assert.equal(validAnn.content, 'Kantor tutup besok.');
+  assert.equal(rhHasActiveAnnouncement(validAnn), true);
+
+  const def = plain(rhDefaultWorkRules());
+  assert.equal(def.announcement.active, false);
+
+  const normalized = plain(rhNormalizeWorkRules({ announcement: validAnn }));
+  assert.equal(normalized.announcement.active, true);
+  assert.equal(normalized.announcement.title, 'Libur Nasional');
+  assert.equal(normalized.announcement.updatedBy, 'Direktur');
+});
+
+test('Overlapping Time Off uses 4-arg call signature, Checkpoint contrast upgrade, Announcement slot/Settings, and memoized empCurrentList are wired', () => {
+  assert.ok(!html.includes('rhFindOverlappingTimeOff(list, S.user'), 'Mobile submitCuti passes 4 args (not NIK as startDate)');
+  assert.ok(!html.includes('rhFindOverlappingTimeOff(rows, S.user'), 'Desktop submitDesktopTimeOffRequest passes 4 args (not NIK as startDate)');
+  assert.ok(html.includes('rhFindOverlappingTimeOff(ownRows, mulai, selesai, null)'), 'Uses ownRows 4-arg signature');
+  assert.ok(html.includes('_empFallbackNormCache'), 'empCurrentList memoizes DATA.karList normalization');
+  assert.ok(html.includes('id="homeAnnouncementSlot"') && html.includes('id="ovAnnouncement"'), 'Mobile announcement slot & modal exist');
+  assert.ok(html.includes('id="rkp-announcement"') && html.includes("title: 'Pengumuman'") && html.includes('id="rkAnnSaveBtn"'), 'Desktop Superadmin Settings Pengumuman page exists');
+  assert.ok(html.includes('background: linear-gradient(135deg, #007850 0%, #005C3D 100%)'), 'Checkpoint button uses high-contrast ReHolz emerald gradient');
 });
 
 

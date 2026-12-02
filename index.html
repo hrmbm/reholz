@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="id"><head>
-<meta name="reholz-release" content="v14.11.0-hris-iphone-cancel">
+<meta name="reholz-release" content="v14.12.0-hris-checkpoint-announcement">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://unpkg.com" crossorigin="">
@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/pwa-192x192.png">
-<meta name="app-release" content="v14.11.0-hris-iphone-cancel">
+<meta name="app-release" content="v14.12.0-hris-checkpoint-announcement">
 <title>ReHolz HRIS</title>
 <meta name="description" content="Portal sistem terintegrasi untuk mengelola data karyawan ReHolz.">
 <meta property="og:title" content="ReHolz HRIS">
@@ -495,7 +495,7 @@ input, select, textarea {
 .checkpoint-btn-wrap {
   display: flex;
   justify-content: center;
-  margin: 10px 4px 0;
+  margin: 12px 4px 0;
 }
 
 .checkpoint-pill-btn {
@@ -503,21 +503,28 @@ input, select, textarea {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 176px;
-  padding: 11px 22px;
-  background: #FFFFFF;
-  border: 1.5px solid var(--line);
+  min-width: 192px;
+  padding: 12px 24px;
+  background: linear-gradient(135deg, #007850 0%, #005C3D 100%);
+  border: 1.5px solid #004C33;
   border-radius: 14px;
-  box-shadow: 0 2px 8px rgba(0, 64, 42, 0.04);
-  color: var(--timber-forest);
+  box-shadow: 0 5px 14px rgba(0, 120, 80, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
   font-size: 14.5px;
   font-weight: 700;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  letter-spacing: 0.01em;
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.checkpoint-pill-btn svg {
+  stroke: #FFFFFF;
+  flex-shrink: 0;
 }
 
 .checkpoint-pill-btn:active {
-  background: #F5FAF7;
-  border-color: rgba(0, 120, 80, 0.35);
+  background: linear-gradient(135deg, #006442 0%, #00452E 100%);
+  box-shadow: 0 2px 6px rgba(0, 120, 80, 0.2);
+  transform: translateY(1px);
 }
 
 .checkpoint-placeholder-card {
@@ -552,6 +559,160 @@ input, select, textarea {
 .checkpoint-placeholder-card p {
   font-size: 14px;
   color: var(--txt-muted);
+}
+
+/* Mobile Home Announcement Slot & Popup */
+.home-announcement-wrap {
+  margin: 18px 0 6px;
+}
+
+.home-announcement-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 15px;
+  background: linear-gradient(135deg, #FFFFFF 0%, #F2F9F4 100%);
+  border: 1.5px solid #BFD9C7;
+  border-left: 4px solid var(--timber-forest);
+  border-radius: 16px;
+  box-shadow: 0 4px 14px rgba(0, 96, 63, 0.08);
+  text-align: left;
+  color: var(--txt);
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.home-announcement-btn:active {
+  transform: scale(0.99);
+  background: #EAF4EC;
+  border-color: var(--timber-forest);
+}
+
+.home-announcement-ic {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: #E2F2E7;
+  color: var(--timber-forest);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.home-announcement-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-announcement-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #006442;
+  background: #DCF0E2;
+  padding: 2px 8px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+
+.home-announcement-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--txt);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-announcement-preview {
+  font-size: 12.5px;
+  color: var(--txt-muted);
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.home-announcement-arr {
+  flex-shrink: 0;
+  color: #5E7D6B;
+}
+
+.overlay.rh-announcement-overlay {
+  align-items: center;
+  padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+}
+
+.rh-announcement-dialog {
+  width: 100%;
+  max-width: 440px;
+  max-height: 82vh;
+  max-height: 82dvh;
+  background: #FFFFFF;
+  border: 1px solid var(--card-border);
+  border-radius: 20px;
+  box-shadow: 0 18px 44px rgba(0, 54, 35, 0.22);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rh-announcement-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  background: linear-gradient(135deg, #F3FAF5 0%, #E7F3EB 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+.rh-announcement-head h3 {
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #133B2A;
+  line-height: 1.35;
+}
+
+.rh-announcement-close {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(0, 120, 80, 0.08);
+  color: #004C33;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rh-announcement-content {
+  padding: 16px 18px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--txt);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.rh-announcement-meta {
+  padding: 0 18px 10px;
+  font-size: 11.5px;
+  color: var(--txt-muted);
+}
+
+.rh-announcement-foot {
+  padding: 10px 18px 16px;
+  border-top: 1px solid var(--line-subtle);
 }
 
 .shift-note {
@@ -2962,7 +3123,7 @@ window.__APP_PREPARING_ASSETS = true;
         </div>
         <div class="checkpoint-btn-wrap">
           <button type="button" class="checkpoint-pill-btn" id="btnCheckpoint" onclick="openCheckpointPlaceholder()">
-            <svg class="clk-ic" viewBox="0 0 24 24" fill="none" stroke="#007850" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <svg class="clk-ic" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 21s-6.5-5.2-6.5-10.2a6.5 6.5 0 0113 0C18.5 15.8 12 21 12 21z"></path><circle cx="12" cy="10.5" r="2.2"></circle>
             </svg> Checkpoint
           </button>
@@ -3122,6 +3283,27 @@ window.__APP_PREPARING_ASSETS = true;
         <a href="#" onclick="go('s-team');loadTeamActivity();return false">Lihat aktivitas</a>
       </div>
       <div class="team-row" id="teamRow"></div>
+    </div>
+
+    <!-- Announcement slot (bottom of mobile home) -->
+    <div id="homeAnnouncementSlot" class="home-announcement-wrap" style="display:none">
+      <div class="sec-title">
+        <h2>Pengumuman</h2>
+      </div>
+      <button type="button" class="home-announcement-btn" id="btnHomeAnnouncement" onclick="openAnnouncementModal()">
+        <div class="home-announcement-ic" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 11l18-5v12L3 13v-2z"></path>
+            <path d="M11.6 16.8a3 3 0 11-5.8-1.6"></path>
+          </svg>
+        </div>
+        <div class="home-announcement-body">
+          <span class="home-announcement-badge">Pengumuman</span>
+          <div class="home-announcement-title" id="homeAnnouncementTitle">Pengumuman Perusahaan</div>
+          <div class="home-announcement-preview" id="homeAnnouncementPreview"></div>
+        </div>
+        <svg class="home-announcement-arr" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"></path></svg>
+      </button>
     </div>
 
   </div>
@@ -3586,7 +3768,7 @@ window.__APP_PREPARING_ASSETS = true;
         <span class="arr"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#8FA79A" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"></path></svg></span>
       </button>
     </div>
-    <div class="hint" id="verTxt">Versi 14.11.0</div>
+    <div class="hint" id="verTxt">Versi 14.12.0</div>
   </div>
 </section>
 
@@ -3744,6 +3926,24 @@ window.__APP_PREPARING_ASSETS = true;
     <div id="rhPwaGuideSteps" style="background:#F4F8F5;border:1px solid #DCE7DE;border-radius:14px;padding:14px;font-size:13.5px;line-height:1.55;color:#1E2B23;margin-bottom:14px"></div>
     <button type="button" class="btn btn-ghost" id="rhPwaCopyLinkBtn" style="display:none;margin-bottom:10px" onclick="window.rhPwa && window.rhPwa.copySafariLink()">Salin Tautan untuk Safari</button>
     <button type="button" class="btn btn-blue" onclick="window.rhPwa && window.rhPwa.closeGuide()">Mengerti</button>
+  </div>
+</div>
+
+<!-- Mobile Announcement Popup Modal -->
+<div class="overlay rh-announcement-overlay" id="ovAnnouncement" role="dialog" aria-modal="true" aria-labelledby="announcementModalTitle" onclick="if(event.target===this)closeAnnouncementModal()">
+  <div class="rh-announcement-dialog">
+    <div class="rh-announcement-head">
+      <div>
+        <span class="home-announcement-badge" style="margin-bottom:4px">Pengumuman Resmi</span>
+        <h3 id="announcementModalTitle">Pengumuman</h3>
+      </div>
+      <button type="button" class="rh-announcement-close" id="btnCloseAnnouncementTop" onclick="closeAnnouncementModal()" aria-label="Tutup pengumuman">&#10005;</button>
+    </div>
+    <div class="rh-announcement-content" id="announcementModalBody"></div>
+    <div class="rh-announcement-meta" id="announcementModalMeta" style="display:none"></div>
+    <div class="rh-announcement-foot">
+      <button type="button" class="btn btn-blue" id="btnCloseAnnouncement" onclick="closeAnnouncementModal()">Tutup</button>
+    </div>
   </div>
 </div>
 
@@ -3908,8 +4108,8 @@ window.__APP_PREPARING_ASSETS = true;
 var SUPABASE_URL = 'https://qfnlnaaamgbdfpapalvc.supabase.co';
 var SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFmbmxuYWFhbWdiZGZwYXBhbHZjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1NTA4NjQsImV4cCI6MjExMTEyNjg2NH0.Lv1G6JWnllMwKNoSeBXP9wToU_fkdt4Q-WKnOet0_Mc';
 var APP_VERSION = '6.9-REHOLZ-REIMBURSEMENT-REALIZATION-APPROVAL-SDR'; // Kept in sync with existing app-version RPC to avoid forced reload loops.
-var RH_HTML_RELEASE = 'v14.11.0-hris-iphone-cancel';
-var RH_DISPLAY_VERSION = 'v14.11.0';
+var RH_HTML_RELEASE = 'v14.12.0-hris-checkpoint-announcement';
+var RH_DISPLAY_VERSION = 'v14.12.0';
 var RH_RELEASE_STORAGE_KEY = 'reh_html_release_seen';
 var RH_RELEASE_UPGRADE_ACTIVE = false;
 var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
@@ -4166,6 +4366,27 @@ var RH_STANDARD_AREAS = [
   { value: 'Area Sekitar', code: 'SBY', defaultLabel: 'Area Sekitar', standbyOk: false, sickOk: false }
 ];
 
+function rhNormalizeAnnouncement(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { active: false, title: '', content: '', updatedAt: null, updatedBy: '' };
+  }
+  var title = String(raw.title == null ? '' : raw.title).replace(/\s+/g, ' ').trim().slice(0, 140);
+  var content = String(raw.content == null ? '' : raw.content).trim().slice(0, 3000);
+  var active = raw.active === true && !!(title || content);
+  return {
+    active: active,
+    title: title,
+    content: content,
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : null,
+    updatedBy: String(raw.updatedBy || '').trim()
+  };
+}
+
+function rhHasActiveAnnouncement(ann) {
+  var n = rhNormalizeAnnouncement(ann);
+  return n.active && !!(n.title || n.content);
+}
+
 function rhDefaultWorkRules() {
   var areas = {};
   RH_STANDARD_AREAS.forEach(function (a) {
@@ -4186,6 +4407,7 @@ function rhDefaultWorkRules() {
     employeeAreaRules: {},
     employeeSecondaryOffices: {},
     approvalDelegations: [],
+    announcement: rhNormalizeAnnouncement(null),
     attendancePolicy: {
       requireOutsideNote: true,
       standbyNoteOptional: true,
@@ -4248,6 +4470,7 @@ function rhNormalizeWorkRules(raw) {
   if (Array.isArray(raw.approvalDelegations) && typeof rhNormalizeApprovalDelegations === 'function') {
     base.approvalDelegations = rhNormalizeApprovalDelegations(raw.approvalDelegations);
   }
+  base.announcement = rhNormalizeAnnouncement(raw.announcement);
   if (raw.attendancePolicy && typeof raw.attendancePolicy === 'object') {
     var p = raw.attendancePolicy;
     base.attendancePolicy.requireOutsideNote = p.requireOutsideNote !== false;
@@ -4272,6 +4495,7 @@ function rhApplyWorkRulesToRuntime(rules) {
     FACE_UI_CONFIG.freshSubmitMs = RH_WORK_RULES.attendancePolicy.freshSubmitMs;
   }
   try { localStorage.setItem(RH_WORK_RULES_STORAGE_KEY, JSON.stringify(RH_WORK_RULES)); } catch (e) {}
+  try { if (typeof renderHomeAnnouncement === 'function') renderHomeAnnouncement(); } catch (e) {}
   return RH_WORK_RULES;
 }
 (function bootWorkRulesFromStorage() {
@@ -4381,7 +4605,7 @@ async function rhLoadWorkRules(force) {
       resp.rules ||
       (resp.data && (resp.data.rules || resp.data)) ||
       resp.app_rules ||
-      ((resp.areas || resp.employeeAreaRules || resp.employeeSecondaryOffices || resp.approvalDelegations) ? resp : null)
+      ((resp.areas || resp.employeeAreaRules || resp.employeeSecondaryOffices || resp.approvalDelegations || resp.announcement) ? resp : null)
     );
     if (loaded && typeof loaded === 'object') {
       rhApplyWorkRulesToRuntime(loaded);
@@ -5894,6 +6118,8 @@ window.rhEvaluateGpsFix = rhEvaluateGpsFix;
 window.rhDetectIosBrowserKind = rhDetectIosBrowserKind;
 window.rhIsValidAdjustmentDate = rhIsValidAdjustmentDate;
 window.rhApplyWorkRuleRowMutation = rhApplyWorkRuleRowMutation;
+window.rhNormalizeAnnouncement = rhNormalizeAnnouncement;
+window.rhHasActiveAnnouncement = rhHasActiveAnnouncement;
 
 window.rhWorkRules = {
   standardAreas: RH_STANDARD_AREAS,
@@ -6446,7 +6672,7 @@ function registerAppServiceWorker() {
       rhPerformReleaseReload('sw-update').catch(function () { window.__rhSwReloading = false; });
     });
   }
-  return navigator.serviceWorker.register('./sw.js?v=89', { scope: './', updateViaCache: 'none' }).then(function(registration) {
+  return navigator.serviceWorker.register('./sw.js?v=90', { scope: './', updateViaCache: 'none' }).then(function(registration) {
     if (registration && typeof registration.addEventListener === 'function' && !registration.__rhUpdateBound) {
       registration.__rhUpdateBound = true;
       registration.addEventListener('updatefound', function () {
@@ -8112,7 +8338,58 @@ function renderHome() {
   $('shiftHeadTitle').textContent = 'Jadwal Shift — ' + hariID(now) + ', ' + now.getDate() + ' ' + bulanID(now) + ' ' + now.getFullYear();
   renderShiftStatus();
   renderFaceBanner();
+  renderHomeAnnouncement();
   hydrateFaces();
+}
+
+function renderHomeAnnouncement() {
+  var slot = $('homeAnnouncementSlot');
+  if (!slot) return;
+  var rules = (typeof RH_WORK_RULES !== 'undefined' && RH_WORK_RULES) ? RH_WORK_RULES : (window.rhWorkRules && window.rhWorkRules.get());
+  var ann = rhNormalizeAnnouncement(rules && rules.announcement);
+  if (!rhHasActiveAnnouncement(ann)) {
+    slot.style.display = 'none';
+    return;
+  }
+  var titleEl = $('homeAnnouncementTitle');
+  var prevEl = $('homeAnnouncementPreview');
+  if (titleEl) titleEl.textContent = ann.title || 'Pengumuman Perusahaan';
+  if (prevEl) prevEl.textContent = ann.content || 'Ketuk untuk membaca selengkapnya.';
+  slot.style.display = '';
+}
+
+function openAnnouncementModal() {
+  var rules = (typeof RH_WORK_RULES !== 'undefined' && RH_WORK_RULES) ? RH_WORK_RULES : (window.rhWorkRules && window.rhWorkRules.get());
+  var ann = rhNormalizeAnnouncement(rules && rules.announcement);
+  if (!rhHasActiveAnnouncement(ann)) {
+    toast('Saat ini belum ada pengumuman aktif.');
+    return;
+  }
+  var ov = $('ovAnnouncement');
+  if (!ov) return;
+  var titleEl = $('announcementModalTitle');
+  var bodyEl = $('announcementModalBody');
+  var metaEl = $('announcementModalMeta');
+  if (titleEl) titleEl.textContent = ann.title || 'Pengumuman Perusahaan';
+  if (bodyEl) bodyEl.textContent = ann.content || '-';
+  if (metaEl) {
+    if (ann.updatedAt) {
+      var dtTxt = '';
+      try { dtTxt = new Date(ann.updatedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { dtTxt = ann.updatedAt; }
+      metaEl.textContent = 'Diperbarui ' + dtTxt + (ann.updatedBy ? ' · ' + ann.updatedBy : '');
+      metaEl.style.display = '';
+    } else {
+      metaEl.style.display = 'none';
+    }
+  }
+  ov.classList.add('on');
+  rhUpdateScrollLock();
+}
+
+function closeAnnouncementModal() {
+  var ov = $('ovAnnouncement');
+  if (ov) ov.classList.remove('on');
+  rhUpdateScrollLock();
 }
 
 function greetByHour() {
@@ -10807,7 +11084,12 @@ function submitCuti() {
     ? Promise.resolve(DATA.cutiList)
     : api('getRiwayatCuti', [S.user.nik], 20000).then(function(list) { DATA.cutiList = Array.isArray(list) ? list : []; return DATA.cutiList; }).catch(function() { return DATA.cutiList || []; });
   ensureHistory.then(function(list) {
-    var overlap = rhFindOverlappingTimeOff(list, S.user && S.user.nik, mulai, selesai, null);
+    var myNik = String(S.user && S.user.nik || '').trim().toUpperCase();
+    var ownRows = (Array.isArray(list) ? list : []).filter(function(row) {
+      var rNik = String(row && (row.nik || row.employee_id || row.employeeId) || '').trim().toUpperCase();
+      return !rNik || !myNik || rNik === myNik;
+    });
+    var overlap = rhFindOverlappingTimeOff(ownRows, mulai, selesai, null);
     if (overlap) {
       if (b) { b.disabled = false; b.textContent = 'Kirim Pengajuan'; }
       var oType = String(overlap.keterangan || overlap.kode || 'Time Off');
@@ -11104,7 +11386,7 @@ function cancelCutiRequest(id, fromDesktop) {
     RH_NOTIF_STATE.mobileAt = 0; RH_NOTIF_STATE.desktopAt = 0;
     if (Array.isArray(DATA.cutiList)) {
       DATA.cutiList = DATA.cutiList.map(function(row) {
-        return String(row.id) === id ? Object.assign({}, row, { cancelStatus: 'DIBATALKAN', cancel_status: 'DIBATALKAN' }) : row;
+        return String(row.id) === id ? Object.assign({}, row, { statusAtasan: 'DIBATALKAN', statusHR: 'DIBATALKAN', cancelStatus: 'DIBATALKAN', cancel_status: 'DIBATALKAN' }) : row;
       });
     }
     if (DATA.myReq && Array.isArray(DATA.myReq.cuti)) {
@@ -13391,6 +13673,7 @@ Object.assign(window, {
   doLogin, doLogout, go, currentScr, openSheet, closeSheet,
   startAttendance, cancelAttendance, finishAttendance, attNext1, submitAttendance,
   refreshGps, shiftMonth, loadLog, openOwnLog, openCheckpointPlaceholder, openTeamMemberHistory,
+  renderHomeAnnouncement, openAnnouncementModal, closeAnnouncementModal,
   openCutiFormTab, openCutiListTab, onCutiKode,
   submitCuti, cancelCutiRequest, submitCutiCancellationRequest, renderCutiOptions, loadCutiListSilent,
   loadEmployees, renderEmpList, loadTeamActivity, loadOrgChart,
@@ -14706,6 +14989,7 @@ function downloadAppHtml() {
     <section class="rk-page" id="rkp-settings"></section>
     <section class="rk-page" id="rkp-rules"></section>
     <section class="rk-page" id="rkp-delegation"></section>
+    <section class="rk-page" id="rkp-announcement"></section>
     <section class="rk-page" id="rkp-attset"></section>
     <section class="rk-page" id="rkp-calendar"></section>
     <section class="rk-page" id="rkp-pfile"></section>
@@ -14787,6 +15071,7 @@ function downloadAppHtml() {
     settings: ['Settings', ''],
     rules: ['Aturan Pekerjaan & Area', ''],
     delegation: ['Delegasi Approval', ''],
+    announcement: ['Pengumuman', ''],
     cuti: ['Rekap Time Off', 'Rekapitulasi Ketidak Hadiran Karyawan'],
     timeoffRequest: ['Cuti Karyawan', 'Daftar pengajuan cuti karyawan'],
     reimbursementRequest: ['Pengajuan Reimbursement', 'Pengajuan dan riwayat reimbursement untuk karyawan Hybrid dan Superadmin'],
@@ -14914,7 +15199,7 @@ function downloadAppHtml() {
     }
   }
 
-  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'attset', 'calendar', 'manage', 'users', 'lap'];
+  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'announcement', 'attset', 'calendar', 'manage', 'users', 'lap'];
   function updateTopDashDecor(isDashActive) {
     var topBar = document.querySelector('#rhDesk .rk-top');
     var decor = document.getElementById('rkTopDashDecor');
@@ -14996,6 +15281,7 @@ function downloadAppHtml() {
       settings: ['Settings', ''],
       rules: ['Aturan Pekerjaan & Area', ''],
       delegation: ['Delegasi Approval', ''],
+      announcement: ['Pengumuman', ''],
       attset: ['Aturan Kehadiran', ''],
       calendar: ['Kalender Kerja', ''],
       users: ['Manajemen User', ''],
@@ -15022,6 +15308,7 @@ function downloadAppHtml() {
       if (p === 'settings') renderSettingsHubPage();
       if (p === 'rules') renderWorkRulesPage();
       if (p === 'delegation') renderApprovalDelegationPage();
+      if (p === 'announcement') renderAnnouncementSettingsPage();
       if (p === 'loc') renderLocPage();
       if (p === 'attset') renderAttendanceRulesPage();
       if (p === 'calendar') renderWorkingCalendarPage();
@@ -15089,6 +15376,13 @@ function downloadAppHtml() {
         badge: activeDelegationCount ? (activeDelegationCount + ' aktif') : 'Belum diatur',
         tone: 'emerald',
         icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+      },
+      {
+        p: 'announcement',
+        title: 'Pengumuman',
+        badge: (typeof window.rhHasActiveAnnouncement === 'function' && window.rhHasActiveAnnouncement(rules && rules.announcement)) ? 'Aktif' : 'Nonaktif',
+        tone: 'amber',
+        icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>'
       },
       {
         p: 'attset',
@@ -15801,7 +16095,7 @@ function downloadAppHtml() {
       '</section>' +
       '<section class="rk-card rk-rules-card">' +
         '<div class="rk-section-head"><h3>Daftar Delegasi Approval</h3><span class="rk-pill">' + list.length + ' data</span></div>' +
-        '<div class="rk-table-wrap"><table class="rk-table"><thead><tr><th>Pemberi Delegasi</th><th>Penerima Delegasi</th><th>Cakupan Persetujuan</th><th>Periode</th><th>Status</th><th style="width:180px">Aksi</th></tr></thead><tbody>' +
+        '<div class="rk-table-wrap"><table class="rk-table"><thead><tr><th>Pemberi Delegasi</th><th>Penerima Delegasi</th><th>Cakupan Persetujuan</th><th>Periode</th><th>Status</th><th data-no-auto-sort="1" style="width:180px">Aksi</th></tr></thead><tbody>' +
         (list.length ? list.map(function (d) {
           var dEmp = empByNik[String(d.delegatorNik || '').toUpperCase()] || {};
           var gEmp = empByNik[String(d.delegateNik || '').toUpperCase()] || {};
@@ -15913,6 +16207,138 @@ function downloadAppHtml() {
           } finally {
             delegationUI.saving = false;
             paintApprovalDelegationPage();
+          }
+        }
+      });
+    }
+  }
+
+  /* ---------------- Pengumuman Mobile (Settings Superadmin) ---------------- */
+  var announcementUI = { draft: null, saving: false };
+  function renderAnnouncementSettingsPage() {
+    var root = document.getElementById('rkp-announcement');
+    if (!root) return;
+    if (!isDesktopAdmin()) {
+      root.innerHTML = '<section class="rk-card"><div class="rk-empty">Halaman ini hanya tersedia untuk HR, Admin, dan Superadmin.</div></section>';
+      return;
+    }
+    var wr = window.rhWorkRules;
+    if (!wr) {
+      root.innerHTML = '<section class="rk-card"><div class="rk-empty">Modul aturan aplikasi tidak ditemukan.</div></section>';
+      return;
+    }
+    announcementUI.draft = window.rhNormalizeAnnouncement(wr.get().announcement);
+    wr.load(false).then(function (fresh) {
+      if (!announcementUI.saving) announcementUI.draft = window.rhNormalizeAnnouncement(fresh && fresh.announcement);
+      if (cur === 'announcement') paintAnnouncementSettingsPage();
+    }).catch(function () { if (cur === 'announcement') paintAnnouncementSettingsPage(); });
+    paintAnnouncementSettingsPage();
+  }
+  function paintAnnouncementSettingsPage() {
+    var root = document.getElementById('rkp-announcement');
+    if (!root || !window.rhWorkRules) return;
+    var draft = window.rhNormalizeAnnouncement(announcementUI.draft || window.rhWorkRules.get().announcement);
+    announcementUI.draft = draft;
+    var canWrite = isSuperAdminRole();
+    var disabledAttr = canWrite ? '' : ' disabled';
+    var isActive = window.rhHasActiveAnnouncement(draft);
+    root.innerHTML =
+      '<section class="rk-card rk-rules-hero">' +
+        '<div class="rk-rules-hero-head">' +
+          '<h2>Pengumuman Mobile Karyawan</h2>' +
+          '<span class="rk-formula-role-pill">' + (isActive ? 'Aktif di Halaman Utama Mobile' : 'Nonaktif') + '</span>' +
+        '</div>' +
+      '</section>' +
+      '<section class="rk-card rk-rules-card" style="margin-bottom:14px">' +
+        '<div class="rk-section-head"><h3>Konten Pengumuman</h3><span class="rk-pill">' + (canWrite ? 'SUPERADMIN' : escH(desktopRole())) + '</span></div>' +
+        '<div class="rk-attset-form">' +
+          '<label class="rk-rule-check rk-attset-wide"><input type="checkbox" id="rkAnnActive"' + (draft.active ? ' checked' : '') + disabledAttr + '> Tampilkan pengumuman di bagian bawah halaman utama mobile</label>' +
+          '<label class="rk-attset-wide">Judul Pengumuman<input type="text" class="rk-in" id="rkAnnTitle" maxlength="140" placeholder="Contoh: Informasi Libur & Operasional" value="' + escH(draft.title || '') + '"' + disabledAttr + '></label>' +
+          '<label class="rk-attset-wide">Isi Pengumuman<textarea class="rk-in" id="rkAnnContent" rows="5" maxlength="3000" placeholder="Tulis isi pengumuman yang akan muncul dalam popup saat diklik oleh karyawan..."' + disabledAttr + '>' + escH(draft.content || '') + '</textarea></label>' +
+        '</div>' +
+      '</section>' +
+      '<section class="rk-card rk-rules-card">' +
+        '<div class="rk-section-head"><h3>Pratinjau Tampilan Mobile</h3><span class="rk-pill ' + (isActive ? 'ok' : 'warn') + '">' + (isActive ? 'Ditampilkan' : 'Tersembunyi') + '</span></div>' +
+        '<div style="border:1.5px solid #BFD9C7;border-left:4px solid #007850;border-radius:14px;padding:12px 14px;background:#F4FAF6">' +
+          '<div style="font-size:11px;font-weight:700;color:#006442;text-transform:uppercase;margin-bottom:3px">Pengumuman</div>' +
+          '<div id="rkAnnPreviewTitle" style="font-size:14.5px;font-weight:700;color:#1E2B23">' + escH(draft.title || 'Pengumuman Perusahaan') + '</div>' +
+          '<div id="rkAnnPreviewBody" style="font-size:13px;color:#475B4E;margin-top:4px;white-space:pre-line">' + escH(draft.content || 'Belum ada isi pengumuman.') + '</div>' +
+        '</div>' +
+      '</section>' +
+      '<div class="rk-rules-footer">' +
+        '<div class="rk-card-sub">' + (draft.updatedAt ? ('Diperbarui: ' + escH(draft.updatedBy || 'SUPERADMIN') + ' · ' + escH(new Date(draft.updatedAt).toLocaleString('id-ID'))) : '') + '</div>' +
+        '<div class="rk-toolbar">' +
+          '<button type="button" class="rk-btn ghost" id="rkAnnClearBtn"' + disabledAttr + '>Nonaktifkan</button>' +
+          '<button type="button" class="rk-btn ghost" id="rkAnnReloadBtn">Muat Ulang</button>' +
+          '<button type="button" class="rk-btn" id="rkAnnSaveBtn"' + disabledAttr + '>' + (announcementUI.saving ? 'Menyimpan…' : 'Simpan Pengumuman') + '</button>' +
+        '</div>' +
+      '</div>';
+    if (!root.__rhAnnouncementBound) {
+      root.__rhAnnouncementBound = true;
+      root.addEventListener('input', function (ev) {
+        if (!ev.target) return;
+        if (ev.target.id === 'rkAnnTitle' || ev.target.id === 'rkAnnContent') {
+          var tEl = document.getElementById('rkAnnPreviewTitle');
+          var bEl = document.getElementById('rkAnnPreviewBody');
+          if (tEl && document.getElementById('rkAnnTitle')) tEl.textContent = document.getElementById('rkAnnTitle').value.trim() || 'Pengumuman Perusahaan';
+          if (bEl && document.getElementById('rkAnnContent')) bEl.textContent = document.getElementById('rkAnnContent').value.trim() || 'Belum ada isi pengumuman.';
+        }
+      });
+      root.addEventListener('click', async function (ev) {
+        if (!ev.target) return;
+        if (ev.target.id === 'rkAnnReloadBtn') {
+          var loaded = await window.rhWorkRules.load(true);
+          announcementUI.draft = window.rhNormalizeAnnouncement(loaded && loaded.announcement);
+          paintAnnouncementSettingsPage();
+          rkToast('Pengumuman berhasil dimuat ulang.');
+          return;
+        }
+        if (ev.target.id === 'rkAnnClearBtn') {
+          if (!isSuperAdminRole()) { rkToast('Hanya Superadmin yang dapat mengatur pengumuman.'); return; }
+          announcementUI.saving = true;
+          paintAnnouncementSettingsPage();
+          try {
+            var baseRulesClr = cloneRules(window.rhWorkRules.get());
+            baseRulesClr.announcement = window.rhNormalizeAnnouncement({ active: false, title: '', content: '' });
+            var resClr = await window.rhWorkRules.save(baseRulesClr);
+            announcementUI.draft = window.rhNormalizeAnnouncement(resClr.rules && resClr.rules.announcement);
+            rkToast(resClr.remoteSynced ? 'Pengumuman dinonaktifkan.' : 'Pengumuman dinonaktifkan secara lokal — gagal sinkron ke server.');
+          } catch (e) {
+            rkToast('Gagal menonaktifkan pengumuman: ' + (e && e.message || e));
+          } finally {
+            announcementUI.saving = false;
+            paintAnnouncementSettingsPage();
+          }
+          return;
+        }
+        if (ev.target.id === 'rkAnnSaveBtn') {
+          if (!isSuperAdminRole()) { rkToast('Hanya Superadmin yang dapat menyimpan pengumuman.'); return; }
+          var actVal = !!(document.getElementById('rkAnnActive') && document.getElementById('rkAnnActive').checked);
+          var titleVal = String((document.getElementById('rkAnnTitle') || {}).value || '').trim();
+          var contentVal = String((document.getElementById('rkAnnContent') || {}).value || '').trim();
+          if (actVal && !titleVal && !contentVal) {
+            rkToast('Isi judul atau isi pengumuman sebelum mengaktifkan.');
+            return;
+          }
+          announcementUI.saving = true;
+          paintAnnouncementSettingsPage();
+          try {
+            var baseRulesSave = cloneRules(window.rhWorkRules.get());
+            baseRulesSave.announcement = window.rhNormalizeAnnouncement({
+              active: actVal,
+              title: titleVal,
+              content: contentVal,
+              updatedAt: new Date().toISOString(),
+              updatedBy: (window.S && S.user && (S.user.nama || S.user.nik)) || 'SUPERADMIN'
+            });
+            var resSave = await window.rhWorkRules.save(baseRulesSave);
+            announcementUI.draft = window.rhNormalizeAnnouncement(resSave.rules && resSave.rules.announcement);
+            rkToast(resSave.remoteSynced ? 'Pengumuman tersimpan dan langsung aktif di mobile.' : 'Tersimpan lokal saja — gagal sinkron ke server.');
+          } catch (e) {
+            rkToast('Gagal menyimpan pengumuman: ' + (e && e.message || e));
+          } finally {
+            announcementUI.saving = false;
+            paintAnnouncementSettingsPage();
           }
         }
       });
@@ -17374,7 +17800,17 @@ function downloadAppHtml() {
     var pg = document.getElementById('rkEmpPager');
     if (pg) { pg.innerHTML = ''; pg.style.display = 'none'; pg.setAttribute('aria-hidden', 'true'); }
   }
-  function empCurrentList() { return (empUI.fullList && empUI.fullList.length ? empUI.fullList : (DATA.karList || []).map(empNormalize)); }
+  var _empFallbackNormCache = { rawRef: null, len: -1, list: [] };
+  function empCurrentList() {
+    if (empUI.fullList && empUI.fullList.length) return empUI.fullList;
+    var raw = DATA.karList || [];
+    if (_empFallbackNormCache.rawRef !== raw || _empFallbackNormCache.len !== raw.length) {
+      _empFallbackNormCache.rawRef = raw;
+      _empFallbackNormCache.len = raw.length;
+      _empFallbackNormCache.list = raw.map(empNormalize);
+    }
+    return _empFallbackNormCache.list;
+  }
   var _empLookupCache = { ref: null, len: -1, map: Object.create(null) };
   function empFind(nik) {
     var wanted = String(nik || '').trim();
@@ -17397,14 +17833,14 @@ function downloadAppHtml() {
   function empManagerOf(x) {
     var id = String(empVal(x, ['approval_line_id','approvalLineId','atasanId','manager_employee_id']) || '').trim();
     var name = String(empVal(x, ['approval_line_name','approvalLineName','atasanNama','manager_name','direct_manager']) || '').trim().toLowerCase();
-    var list = empCurrentList().map(empNormalize);
+    var list = empCurrentList();
     if (id) { var byId = list.find(function(y){ return y.nik === id && y.nik !== x.nik; }); if (byId) return byId; }
     if (name) return list.find(function(y){ return y.nik !== x.nik && y.nama.toLowerCase() === name; }) || null;
     return null;
   }
   function empSubordinatesOf(x) {
     var id = x.nik, name = String(x.nama || '').trim().toLowerCase();
-    return empCurrentList().map(empNormalize).filter(function(y){
+    return empCurrentList().filter(function(y){
       if (y.nik === id) return false;
       var managerId = String(empVal(y, ['approval_line_id','approvalLineId','atasanId','manager_employee_id']) || '').trim();
       var managerName = String(empVal(y, ['approval_line_name','approvalLineName','atasanNama','manager_name']) || '').trim().toLowerCase();
@@ -19393,7 +19829,7 @@ function renderMyApprovalsPage(){
     if(!from.value||!to.value||from.value>to.value){rkToast('Pilih rentang tanggal kalender yang valid.');return;}
     if((new Date(to.value+'T00:00:00Z')-new Date(from.value+'T00:00:00Z'))/86400000>400){rkToast('Rentang kalender maksimal 401 hari.');return;}
     workingCalendarUi.from=from.value;workingCalendarUi.to=to.value;workingCalendarUi.branch=br.value;body.innerHTML='<tr><td colspan="7"><div class="rk-loading">Memuat kalender...</div></td></tr>';
-    rpcOptional('hr_get_working_calendar',{p_start_date:from.value,p_end_date:to.value,p_branch:br.value}).then(function(r){var rows=r&&(r.records||r.rows);if(!Array.isArray(rows)){workingCalendarUi.loaded=false;workingCalendarUi.records=[];body.innerHTML='<tr><td colspan="7">'+optNote('hr_get_working_calendar')+'</td></tr>';return;}workingCalendarUi.loaded=true;workingCalendarUi.records=rows;body.innerHTML=rows.map(function(x){return '<tr><td>'+escH(x.calendar_date)+'</td><td>'+escH(x.day_name)+'</td><td>'+escH(x.effective_day_type)+'</td><td>'+escH(x.label||'—')+'</td><td>'+escH(x.scope_branch||'*')+'</td><td>'+(x.has_override?'Ya':'Tidak')+'</td><td>'+escH(x.reason||'—')+'</td></tr>';}).join('')||'<tr><td colspan="7"><div class="rk-empty">Tidak ada data kalender.</div></td></tr>';var note=document.getElementById('rkCalSyncNote');if(note)note.textContent='Loaded '+rows.length+' dates for '+br.value+' ('+from.value+' to '+to.value+').';});
+    rpcOptional('hr_get_working_calendar',{p_start_date:from.value,p_end_date:to.value,p_branch:br.value}).then(function(r){var rows=r&&(r.records||r.rows);if(!Array.isArray(rows)){workingCalendarUi.loaded=false;workingCalendarUi.records=[];body.innerHTML='<tr><td colspan="7">'+optNote('hr_get_working_calendar')+'</td></tr>';return;}workingCalendarUi.loaded=true;workingCalendarUi.records=rows;body.innerHTML=rows.map(function(x){return '<tr><td>'+escH(x.calendar_date)+'</td><td>'+escH(x.day_name)+'</td><td>'+escH(x.effective_day_type)+'</td><td>'+escH(x.label||'—')+'</td><td>'+escH(x.scope_branch||'*')+'</td><td>'+(x.has_override?'Ya':'Tidak')+'</td><td>'+escH(x.reason||'—')+'</td></tr>';}).join('')||'<tr><td colspan="7"><div class="rk-empty">Tidak ada data kalender.</div></td></tr>';var note=document.getElementById('rkCalSyncNote');if(note)note.textContent=rows.length+' tanggal dimuat untuk '+br.value+' ('+from.value+' s.d. '+to.value+').';});
   }
   function saveCalendarOverrideV10(){
     if(!isSuperAdminRole()){rkToast('Hanya Superadmin yang dapat mengubah kalender.');return;}
@@ -19520,7 +19956,7 @@ function renderMyApprovalsPage(){
         '</div>' +
         '<div class="rk-card rk-cuti-recap-card">' +
         '<div class="rk-table-wrap"><table class="rk-table rk-timeoff-table"><thead><tr>' +
-          '<th>Nama Karyawan</th><th>ID Pengajuan</th><th>Tanggal Pengajuan</th><th>Kebijakan</th><th>Tanggal Time Off</th><th>Status</th><th>Aksi</th>' +
+          '<th>Nama Karyawan</th><th>ID Pengajuan</th><th>Tanggal Pengajuan</th><th>Kebijakan</th><th>Tanggal Time Off</th><th>Status</th><th data-no-auto-sort="1">Aksi</th>' +
         '</tr></thead><tbody id="rkCutiBody"><tr><td colspan="7"><div class="rk-loading">Memuat data Time Off…</div></td></tr></tbody></table></div></div>'; 
       yearOptions('rkCutiYear', cutiUI.y);
       document.getElementById('rkCutiYear').addEventListener('change', function () { cutiUI.y = +this.value; cutiUI.limit = cutiUI.pageSize || 50; loadCutiData(true); });
@@ -19693,8 +20129,13 @@ function renderMyApprovalsPage(){
       ? Promise.resolve(DATA.cutiList)
       : api('getRiwayatCuti', [S.user.nik], 20000).then(function (rows) { DATA.cutiList = Array.isArray(rows) ? rows : []; return DATA.cutiList; }).catch(function () { return DATA.cutiList || []; });
     ensureHist.then(function (rows) {
+      var myNik = String(S.user && S.user.nik || '').trim().toUpperCase();
+      var ownRows = (Array.isArray(rows) ? rows : []).filter(function (row) {
+        var rNik = String(row && (row.nik || row.employee_id || row.employeeId) || '').trim().toUpperCase();
+        return !rNik || !myNik || rNik === myNik;
+      });
       var overlap = typeof window.rhFindOverlappingTimeOff === 'function'
-        ? window.rhFindOverlappingTimeOff(rows, S.user && S.user.nik, mulai, selesai, null)
+        ? window.rhFindOverlappingTimeOff(ownRows, mulai, selesai, null)
         : null;
       if (overlap) {
         if (btn) { btn.disabled = false; btn.textContent = oldText || (timeOffRequestGroup === 'cuti' ? 'Ajukan Time Off' : 'Ajukan Izin'); }
@@ -19732,7 +20173,7 @@ function renderMyApprovalsPage(){
       }
       var myNik = String(S.user && S.user.nik || '').trim();
       box.innerHTML = '<div class="rk-table-wrap"><table class="rk-table rk-timeoff-table"><thead><tr>' +
-        '<th>Tanggal Pengajuan</th><th>Jenis</th><th>Tanggal Time Off</th><th>Status</th><th>Aksi</th>' +
+        '<th>Tanggal Pengajuan</th><th>Jenis</th><th>Tanggal Time Off</th><th>Status</th><th data-no-auto-sort="1">Aksi</th>' +
       '</tr></thead><tbody>' + items.map(function (raw) {
         var row = normalizeCutiRow(raw);
         var st = desktopCutiOverallStatus(row);
@@ -19986,7 +20427,7 @@ function renderMyApprovalsPage(){
       rowsHtml += '<tr class="rk-cuti-load-more-row"><td colspan="7" style="text-align:center;padding:12px"><button type="button" class="rk-btn ghost" data-cuti-load-more="1">Tampilkan lebih banyak (' + (list.length - visible.length) + ' tersisa)</button></td></tr>';
     }
     body.innerHTML = rowsHtml;
-    hydrateDesktopEmployeeFaces(body);
+    if (body.querySelector && body.querySelector('[data-facenik]')) hydrateDesktopEmployeeFaces(body);
   }
   function desktopCutiRequestedDate(v) {
     if (cutiIsPlaceholder(v)) return '';
@@ -24262,8 +24703,10 @@ body.rh-desk-on .rk-cuti-inline-preview.rk-cuti-preview-loaded { background:#F4F
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
+.rk-table-wrap table,
 .rk-table-wrap table.rk-table,
 .rk-table-wrap table.rk-incentive-table,
+.rk-employee-directory-wrap table,
 .rk-manage-table-wrap table.rk-manage-table {
   border-collapse: separate;
   border-spacing: 0;
