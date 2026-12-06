@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -21,10 +22,15 @@ function loadPureHelpers() {
   assert.ok(sIdx > 0 && eIdx > sIdx, 'Pure helper section markers must exist in index.html');
   const slice = html.slice(sIdx, eIdx);
 
-  const windowStub = {};
+  const windowStub = { crypto: globalThis.crypto };
   const sandbox = {
     window: windowStub,
     globalThis: windowStub,
+    crypto: globalThis.crypto,
+    TextEncoder,
+    TextDecoder,
+    btoa,
+    atob,
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
@@ -519,28 +525,123 @@ test('17. PWA approver 10:00 WIB reminder & Service Worker app badge logic work 
   assert.ok(html.includes('setAppBadge'));
 });
 
-test('18. Full Backup & DB Migration UI covers full project without partial checkboxes and protects /api/migration/probe from SSRF', async () => {
+test('18. Password-protected DB vault, GS & Colab direct launch, removal of JSON backup/restore buttons, and SSRF protection', async () => {
   assert.ok(html.includes('id="rkp-dbmigration"'));
   assert.ok(html.includes('Database Saat Ini'));
   assert.ok(html.includes('Target Supabase Baru'));
-  assert.ok(html.includes('id="rkMigDownloadJsonBtn"'));
-  assert.ok(html.includes('id="rkMigSyncTargetBtn"'));
-  assert.ok(html.includes("api('verifyPinQuick'"));
+  assert.ok(html.includes('id="rkMigSaveConfigBtn"'));
+  assert.ok(html.includes('id="rkMigSaveConfigMainBtn"'));
+  assert.ok(html.includes('id="rkMigUnlockBtn"'));
+  assert.ok(html.includes('id="rkMigOpenColabBtn"'));
+  assert.ok(html.includes('id="rkMigDownloadColabBtn"'));
+  assert.ok(html.includes('id="rkMigDownloadGsBtn"'));
+  assert.ok(!html.includes('id="rkMigDownloadJsonBtn"'), 'Unduh Backup JSON button must be removed');
+  assert.ok(!html.includes('id="rkMigSyncTargetBtn"'), 'Restore Data & Storage button must be removed');
+  assert.ok(!html.includes('id="rkMigAllowNonEmpty"'), 'Restore overwrite checkbox must be removed');
   assert.ok(!html.includes('data-mig-select-table'));
   assert.ok(!html.includes('rk-mig-explain'), 'Unnecessary guide list must be removed for UI clean');
   assert.ok(!html.includes('rhRunGoogleDriveBackupManifest'), 'Broken Drive OAuth toast handler must be removed');
   assert.ok(!html.includes('sourceS3Key') && !html.includes('targetS3Key'), 'Confusing Storage S3 key inputs must be removed');
 
-  const gsCode = w.rhBuildAppsScriptBackupCode({ sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co' });
+  const sampleCfg = {
+    sourceRef: 'qfnlnaaamgbdfpapalvc',
+    sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co',
+    sourceServiceKey: 'test-src-service-key-secret-value',
+    sourcePooler: 'postgres://postgres.src:secretpass@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres',
+    pat: 'sbp_test_pat_secret_12345',
+    targetRef: 'newprojref',
+    targetUrl: 'https://newprojref.supabase.co',
+    targetServiceKey: 'test-tgt-service-key-secret-value',
+    targetPooler: 'postgres://postgres.tgt:secretpass2@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres'
+  };
+
+  // 1) Vault AES-256-GCM encryption/decryption & rhNormalizeWorkRules preservation
+  const vault = await w.rhEncryptMigrationVault(sampleCfg, 'RahasiaReHolz2026!', { updatedBy: 'Superadmin' });
+  assert.equal(vault.alg, 'AES-256-GCM');
+  assert.ok(!JSON.stringify(vault).includes(sampleCfg.sourceServiceKey));
+  assert.ok(!JSON.stringify(vault).includes(sampleCfg.targetPooler));
+  const decryptedVault = await w.rhDecryptMigrationVault(vault, 'RahasiaReHolz2026!');
+  assert.equal(decryptedVault.sourceServiceKey, sampleCfg.sourceServiceKey);
+  assert.equal(decryptedVault.targetUrl, sampleCfg.targetUrl);
+  assert.equal(decryptedVault.targetPooler, sampleCfg.targetPooler);
+  await assert.rejects(() => w.rhDecryptMigrationVault(vault, 'WrongPassword!'), /salah/i);
+
+  const token = w.rhEncodeVaultToken(vault);
+  assert.ok(token.startsWith('REHOLZ_VAULT_V1:'));
+  assert.deepEqual(w.rhDecodeVaultToken(token), vault);
+
+  const normalizedRules = w.rhNormalizeWorkRules({ migrationVault: vault });
+  assert.deepEqual(normalizedRules.migrationVault, vault);
+
+  // 2) Apps Script (.gs) encryption + real VM execution test with password gate
+  const gsVault = await w.rhEncryptGsVault(sampleCfg, 'RahasiaReHolz2026!');
+  const gsCode = w.rhBuildAppsScriptBackupCode({ encryptedGsVault: gsVault });
+  assert.ok(gsCode.includes('unlockBackupConfig'));
+  assert.ok(gsCode.includes('lockBackupConfig'));
   assert.ok(gsCode.includes('runMidnightDeltaBackup'));
   assert.ok(gsCode.includes('continueMidnightDeltaBackup'));
   assert.ok(gsCode.includes('MAX_EXEC_MS = 270000'));
   assert.ok(gsCode.includes('BACKUP_STATE_JSON'));
   assert.ok(gsCode.includes("inTimezone('Asia/Jakarta')"));
+  assert.ok(!gsCode.includes(sampleCfg.sourceServiceKey), '.gs must never contain plaintext service role key');
+  assert.ok(!gsCode.includes(sampleCfg.targetServiceKey), '.gs must never contain plaintext target key');
+  assert.ok(!gsCode.includes(sampleCfg.targetUrl), '.gs must never contain plaintext target URL');
 
-  const nbRaw = w.rhBuildColabMigrationNotebook({ sourceRef: 'qfnlnaaamgbdfpapalvc', targetRef: 'newprojref' });
+  const propsMap = new Map();
+  const createdTriggers = [];
+  const toSigned = (buf) => Array.from(buf, (b) => (b > 127 ? b - 256 : b));
+  const toBuf = (arr) => Buffer.from(arr.map((b) => b & 0xff));
+  const gsSandbox = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (propsMap.has(k) ? propsMap.get(k) : null),
+        setProperty: (k, v) => { propsMap.set(k, String(v)); },
+        deleteProperty: (k) => { propsMap.delete(k); }
+      })
+    },
+    ScriptApp: {
+      getProjectTriggers: () => [],
+      deleteTrigger: () => {},
+      newTrigger: (fn) => ({
+        timeBased: () => ({
+          everyDays: () => ({ atHour: () => ({ nearMinute: () => ({ inTimezone: () => ({ create: () => createdTriggers.push(fn) }) }) }) }),
+          after: () => ({ create: () => createdTriggers.push(fn) })
+        })
+      })
+    },
+    Utilities: {
+      base64Decode: (s) => toSigned(Buffer.from(s, 'base64')),
+      newBlob: (input) => {
+        if (typeof input === 'string') return { getBytes: () => toSigned(Buffer.from(input, 'utf8')) };
+        return { getDataAsString: (enc) => toBuf(input).toString(enc && enc.toLowerCase() === 'utf-8' ? 'utf8' : 'utf8') };
+      },
+      computeHmacSha256Signature: (msgBytes, keyBytes) => {
+        const mac = crypto.createHmac('sha256', toBuf(keyBytes)).update(toBuf(msgBytes)).digest();
+        return toSigned(mac);
+      }
+    }
+  };
+  vm.runInNewContext(gsCode, gsSandbox, { filename: 'reholz_midnight_delta_backup.gs' });
+  assert.throws(() => gsSandbox.runMidnightDeltaBackup(), /terkunci/i);
+  assert.throws(() => gsSandbox.unlockBackupConfig('SalahPass123'), /salah/i);
+  const unlockRes = gsSandbox.unlockBackupConfig('RahasiaReHolz2026!');
+  assert.equal(unlockRes.ok, true);
+  assert.equal(unlockRes.sourceUrl, sampleCfg.sourceUrl);
+  assert.equal(unlockRes.hasSourceKey, true);
+  assert.equal(unlockRes.hasTarget, true);
+  gsSandbox.setupMidnightTrigger();
+  assert.ok(createdTriggers.includes('runMidnightDeltaBackup'));
+  gsSandbox.lockBackupConfig();
+  assert.throws(() => gsSandbox.runMidnightDeltaBackup(), /terkunci/i);
+
+  // 3) Colab notebook (.ipynb) password gating & repo notebook verification
+  const nbRaw = w.rhBuildColabMigrationNotebook({ encryptedVault: vault });
   const nb = JSON.parse(nbRaw);
-  assert.ok(Array.isArray(nb.cells) && nb.cells.length >= 5);
+  assert.ok(Array.isArray(nb.cells) && nb.cells.length >= 6);
+  assert.ok(nbRaw.includes('REHOLZ_VAULT_V1:'));
+  assert.ok(nbRaw.includes('RH_CONFIG_UNLOCKED'));
+  assert.ok(!nbRaw.includes(sampleCfg.sourceServiceKey), 'Colab notebook must never contain plaintext service key');
+  assert.ok(!nbRaw.includes(sampleCfg.targetPooler), 'Colab notebook must never contain plaintext pooler URI');
   assert.ok(!nbRaw.includes('SRC_S3_ACCESS_KEY'), 'Colab notebook should use Service Role Key instead of separate S3 keys');
   for (const b of ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments']) {
     assert.ok(nbRaw.includes(b), `Colab notebook must migrate bucket ${b}`);
@@ -548,6 +649,14 @@ test('18. Full Backup & DB Migration UI covers full project without partial chec
   for (const fn of ['api', 'photo-retention-worker']) {
     assert.ok(nbRaw.includes(fn), `Colab notebook must deploy Edge Function ${fn}`);
   }
+
+  const repoColabPath = path.join(ROOT, 'colab', 'ReHolz_Full_Supabase_Migration.ipynb');
+  assert.ok(fs.existsSync(repoColabPath), 'Direct Colab notebook must exist at /colab/ReHolz_Full_Supabase_Migration.ipynb');
+  const repoColabRaw = fs.readFileSync(repoColabPath, 'utf8');
+  const repoColab = JSON.parse(repoColabRaw);
+  assert.equal(repoColab.nbformat, 4);
+  assert.ok(repoColabRaw.includes('RH_CONFIG_UNLOCKED'));
+  assert.ok(repoColabRaw.includes('Masukkan Password Konfigurasi ReHolz'));
 
   const { validateSupabaseOrigin, isValidSessionPoolerUri, backupSupabaseJson, syncSupabaseDataAndStorage } = await import('../server.js');
   assert.equal(validateSupabaseOrigin('http://169.254.169.254/latest/meta-data').ok, false);
@@ -560,8 +669,6 @@ test('18. Full Backup & DB Migration UI covers full project without partial chec
   assert.equal((await syncSupabaseDataAndStorage({ sourceUrl: 'http://127.0.0.1', targetUrl: 'https://newproj.supabase.co', sourceServiceKey: 'a', targetServiceKey: 'b' })).ok, false);
   assert.equal((await syncSupabaseDataAndStorage({ sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co', targetUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co', sourceServiceKey: 'a', targetServiceKey: 'b' })).ok, false);
   assert.ok(serverJs.includes("app.post('/api/migration/probe'"));
-  assert.ok(serverJs.includes("app.post('/api/migration/backup-json'"));
-  assert.ok(serverJs.includes("app.post('/api/migration/sync-to-target'"));
 });
 
 test('19. Reimbursement mobile & desktop screens omit unnecessary instructional clutter', () => {

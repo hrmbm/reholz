@@ -4720,6 +4720,7 @@ function rhDefaultWorkRules() {
     announcement: rhNormalizeAnnouncement(null),
     rolePermissions: rhDefaultRolePermissions(),
     timeoffAttachmentRules: rhDefaultTimeOffAttachmentRules(),
+    migrationVault: null,
     attendancePolicy: {
       requireOutsideNote: true,
       standbyNoteOptional: true,
@@ -4803,6 +4804,7 @@ function rhNormalizeWorkRules(raw) {
     if (isFinite(fsm) && fsm >= 3000 && fsm <= 30000) base.attendancePolicy.freshSubmitMs = Math.round(fsm);
     base.attendancePolicy.allowManualFaceOverride = p.allowManualFaceOverride !== false;
   }
+  base.migrationVault = rhNormalizeMigrationVault(raw.migrationVault);
   base.updatedAt = raw.updatedAt || null;
   base.updatedBy = raw.updatedBy || '';
   return base;
@@ -8052,43 +8054,420 @@ function rhComputeApproverNotificationState(queue, nowDate, lastShownDateIso) {
   };
 }
 
+var RH_MIGRATION_VAULT_STORAGE_KEY = 'rh_migration_vault_v1';
+var RH_COLAB_DIRECT_URL = 'https://colab.research.google.com/github/hrmbm/reholz/blob/main/colab/ReHolz_Full_Supabase_Migration.ipynb';
+
+function rhGetCryptoApi() {
+  var c = (typeof globalThis !== 'undefined' && globalThis.crypto)
+    || (typeof window !== 'undefined' && window.crypto)
+    || null;
+  if (!c || !c.subtle || typeof c.getRandomValues !== 'function') {
+    throw new Error('Web Crypto API tidak tersedia pada browser ini.');
+  }
+  return c;
+}
+
+function rhUtf8ToBytes(str) {
+  var s = String(str == null ? '' : str);
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s);
+  var utf8 = unescape(encodeURIComponent(s));
+  var out = new Uint8Array(utf8.length);
+  for (var i = 0; i < utf8.length; i++) out[i] = utf8.charCodeAt(i);
+  return out;
+}
+
+function rhBytesToUtf8(bytes) {
+  var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(u8);
+  var raw = '';
+  for (var i = 0; i < u8.length; i++) raw += String.fromCharCode(u8[i]);
+  return decodeURIComponent(escape(raw));
+}
+
+function rhBytesToBase64(bytes) {
+  var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  var bin = '';
+  for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+  return btoa(bin);
+}
+
+function rhBase64ToBytes(b64) {
+  var clean = String(b64 || '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  while (clean.length % 4) clean += '=';
+  var bin = atob(clean);
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function rhNormalizeMigrationVault(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (Number(raw.v) !== 1) return null;
+  var salt = String(raw.salt || '').trim();
+  var iv = String(raw.iv || '').trim();
+  var ciphertext = String(raw.ciphertext || '').trim();
+  if (!salt || !iv || !ciphertext) return null;
+  var iters = Math.floor(Number(raw.iterations || 210000));
+  if (!isFinite(iters) || iters < 10000 || iters > 1000000) iters = 210000;
+  return {
+    v: 1,
+    alg: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA256',
+    iterations: iters,
+    salt: salt,
+    iv: iv,
+    ciphertext: ciphertext,
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : null,
+    updatedBy: raw.updatedBy ? String(raw.updatedBy) : ''
+  };
+}
+
+function rhNormalizeMigrationConfigPayload(cfg) {
+  cfg = (cfg && typeof cfg === 'object') ? cfg : {};
+  var srcUrl = String(cfg.sourceUrl || 'https://qfnlnaaamgbdfpapalvc.supabase.co').trim();
+  var srcRefMatch = srcUrl.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
+  var srcRef = String(cfg.sourceRef || (srcRefMatch && srcRefMatch[1]) || 'qfnlnaaamgbdfpapalvc').trim();
+  var tgtUrl = String(cfg.targetUrl || '').trim();
+  var tgtRefMatch = tgtUrl.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
+  var tgtRef = String(cfg.targetRef || (tgtRefMatch && tgtRefMatch[1]) || '').trim();
+  return {
+    sourceRef: srcRef,
+    sourceUrl: srcUrl,
+    sourceServiceKey: String(cfg.sourceServiceKey || '').trim(),
+    sourcePooler: String(cfg.sourcePooler || '').trim(),
+    pat: String(cfg.pat || '').trim(),
+    targetRef: tgtRef,
+    targetUrl: tgtUrl,
+    targetServiceKey: String(cfg.targetServiceKey || '').trim(),
+    targetPooler: String(cfg.targetPooler || '').trim(),
+    driveFolderId: String(cfg.driveFolderId || '').trim()
+  };
+}
+
+async function rhEncryptMigrationVault(configObj, password, meta) {
+  var pwd = String(password == null ? '' : password);
+  if (pwd.length < 6) throw new Error('Password konfigurasi minimal 6 karakter.');
+  var c = rhGetCryptoApi();
+  var payload = rhNormalizeMigrationConfigPayload(configObj);
+  var salt = new Uint8Array(16);
+  var iv = new Uint8Array(12);
+  c.getRandomValues(salt);
+  c.getRandomValues(iv);
+  var iterations = 210000;
+  var keyMat = await c.subtle.importKey('raw', rhUtf8ToBytes(pwd), 'PBKDF2', false, ['deriveKey']);
+  var aesKey = await c.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt, iterations: iterations, hash: 'SHA-256' },
+    keyMat,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  var ctBuf = await c.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv },
+    aesKey,
+    rhUtf8ToBytes(JSON.stringify(payload))
+  );
+  meta = (meta && typeof meta === 'object') ? meta : {};
+  return {
+    v: 1,
+    alg: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA256',
+    iterations: iterations,
+    salt: rhBytesToBase64(salt),
+    iv: rhBytesToBase64(iv),
+    ciphertext: rhBytesToBase64(new Uint8Array(ctBuf)),
+    updatedAt: meta.updatedAt || new Date().toISOString(),
+    updatedBy: String(meta.updatedBy || 'SUPERADMIN')
+  };
+}
+
+async function rhDecryptMigrationVault(vaultObj, password) {
+  var vault = rhNormalizeMigrationVault(vaultObj);
+  if (!vault) throw new Error('Konfigurasi terenkripsi belum tersedia atau format tidak valid.');
+  var pwd = String(password == null ? '' : password);
+  if (!pwd) throw new Error('Masukkan password konfigurasi.');
+  var c = rhGetCryptoApi();
+  var salt = rhBase64ToBytes(vault.salt);
+  var iv = rhBase64ToBytes(vault.iv);
+  var ct = rhBase64ToBytes(vault.ciphertext);
+  try {
+    var keyMat = await c.subtle.importKey('raw', rhUtf8ToBytes(pwd), 'PBKDF2', false, ['deriveKey']);
+    var aesKey = await c.subtle.deriveKey(
+      { name: 'PBKDF2', salt: salt, iterations: vault.iterations, hash: 'SHA-256' },
+      keyMat,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    var ptBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv: iv }, aesKey, ct);
+    return rhNormalizeMigrationConfigPayload(JSON.parse(rhBytesToUtf8(new Uint8Array(ptBuf))));
+  } catch (e) {
+    throw new Error('Password konfigurasi salah atau data vault rusak.');
+  }
+}
+
+function rhEncodeVaultToken(vaultObj) {
+  var vault = rhNormalizeMigrationVault(vaultObj);
+  if (!vault) throw new Error('Vault konfigurasi belum tersedia.');
+  var b64 = rhBytesToBase64(rhUtf8ToBytes(JSON.stringify(vault)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+  return 'REHOLZ_VAULT_V1:' + b64;
+}
+
+function rhDecodeVaultToken(tokenStr) {
+  var raw = String(tokenStr || '').trim();
+  if (!raw) throw new Error('Token konfigurasi kosong.');
+  var body = raw.indexOf('REHOLZ_VAULT_V1:') === 0 ? raw.slice('REHOLZ_VAULT_V1:'.length) : raw;
+  var parsed = JSON.parse(rhBytesToUtf8(rhBase64ToBytes(body)));
+  var vault = rhNormalizeMigrationVault(parsed);
+  if (!vault) throw new Error('Format token konfigurasi tidak valid.');
+  return vault;
+}
+
+async function rhEncryptGsVault(configObj, password) {
+  var pwd = String(password == null ? '' : password);
+  if (pwd.length < 6) throw new Error('Password konfigurasi minimal 6 karakter.');
+  var c = rhGetCryptoApi();
+  var payload = rhNormalizeMigrationConfigPayload(configObj);
+  var pt = rhUtf8ToBytes(JSON.stringify(payload));
+  var salt = new Uint8Array(16);
+  var iv = new Uint8Array(16);
+  c.getRandomValues(salt);
+  c.getRandomValues(iv);
+  var iterations = 15000;
+  var keyMat = await c.subtle.importKey('raw', rhUtf8ToBytes(pwd), 'PBKDF2', false, ['deriveBits']);
+  var bits = new Uint8Array(await c.subtle.deriveBits(
+    { name: 'PBKDF2', salt: salt, iterations: iterations, hash: 'SHA-256' },
+    keyMat,
+    512
+  ));
+  var encKeyBytes = bits.slice(0, 32);
+  var macKeyBytes = bits.slice(32, 64);
+  var encHmacKey = await c.subtle.importKey('raw', encKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  var macHmacKey = await c.subtle.importKey('raw', macKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  var ct = new Uint8Array(pt.length);
+  var blockCount = Math.ceil(pt.length / 32);
+  for (var blk = 0; blk < blockCount; blk++) {
+    var ctrIn = new Uint8Array(iv.length + 4);
+    ctrIn.set(iv, 0);
+    ctrIn[iv.length] = (blk >>> 24) & 0xff;
+    ctrIn[iv.length + 1] = (blk >>> 16) & 0xff;
+    ctrIn[iv.length + 2] = (blk >>> 8) & 0xff;
+    ctrIn[iv.length + 3] = blk & 0xff;
+    var ks = new Uint8Array(await c.subtle.sign('HMAC', encHmacKey, ctrIn));
+    var base = blk * 32;
+    for (var j = 0; j < 32 && base + j < pt.length; j++) {
+      ct[base + j] = pt[base + j] ^ ks[j];
+    }
+  }
+  var prefix = rhUtf8ToBytes('REHOLZ_GS_V1');
+  var macInput = new Uint8Array(prefix.length + salt.length + iv.length + ct.length);
+  macInput.set(prefix, 0);
+  macInput.set(salt, prefix.length);
+  macInput.set(iv, prefix.length + salt.length);
+  macInput.set(ct, prefix.length + salt.length + iv.length);
+  var tag = new Uint8Array(await c.subtle.sign('HMAC', macHmacKey, macInput));
+  return {
+    v: 1,
+    alg: 'HMAC-SHA256-CTR-ETM',
+    kdf: 'PBKDF2-SHA256',
+    iterations: iterations,
+    salt: rhBytesToBase64(salt),
+    iv: rhBytesToBase64(iv),
+    ciphertext: rhBytesToBase64(ct),
+    tag: rhBytesToBase64(tag)
+  };
+}
+
+async function rhDecryptGsVault(gsVaultObj, password) {
+  if (!gsVaultObj || typeof gsVaultObj !== 'object' || Number(gsVaultObj.v) !== 1) {
+    throw new Error('Format vault .gs tidak valid.');
+  }
+  var pwd = String(password == null ? '' : password);
+  if (!pwd) throw new Error('Masukkan password konfigurasi.');
+  var c = rhGetCryptoApi();
+  var salt = rhBase64ToBytes(gsVaultObj.salt);
+  var iv = rhBase64ToBytes(gsVaultObj.iv);
+  var ct = rhBase64ToBytes(gsVaultObj.ciphertext);
+  var tag = rhBase64ToBytes(gsVaultObj.tag);
+  var iterations = Math.floor(Number(gsVaultObj.iterations || 15000));
+  var keyMat = await c.subtle.importKey('raw', rhUtf8ToBytes(pwd), 'PBKDF2', false, ['deriveBits']);
+  var bits = new Uint8Array(await c.subtle.deriveBits(
+    { name: 'PBKDF2', salt: salt, iterations: iterations, hash: 'SHA-256' },
+    keyMat,
+    512
+  ));
+  var encKeyBytes = bits.slice(0, 32);
+  var macKeyBytes = bits.slice(32, 64);
+  var encHmacKey = await c.subtle.importKey('raw', encKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  var macHmacKey = await c.subtle.importKey('raw', macKeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  var prefix = rhUtf8ToBytes('REHOLZ_GS_V1');
+  var macInput = new Uint8Array(prefix.length + salt.length + iv.length + ct.length);
+  macInput.set(prefix, 0);
+  macInput.set(salt, prefix.length);
+  macInput.set(iv, prefix.length + salt.length);
+  macInput.set(ct, prefix.length + salt.length + iv.length);
+  var expectedTag = new Uint8Array(await c.subtle.sign('HMAC', macHmacKey, macInput));
+  var diff = expectedTag.length ^ tag.length;
+  for (var i = 0; i < Math.min(expectedTag.length, tag.length); i++) {
+    diff |= expectedTag[i] ^ tag[i];
+  }
+  if (diff !== 0) throw new Error('Password konfigurasi salah atau file .gs telah diubah.');
+  var pt = new Uint8Array(ct.length);
+  var blockCount = Math.ceil(ct.length / 32);
+  for (var blk = 0; blk < blockCount; blk++) {
+    var ctrIn = new Uint8Array(iv.length + 4);
+    ctrIn.set(iv, 0);
+    ctrIn[iv.length] = (blk >>> 24) & 0xff;
+    ctrIn[iv.length + 1] = (blk >>> 16) & 0xff;
+    ctrIn[iv.length + 2] = (blk >>> 8) & 0xff;
+    ctrIn[iv.length + 3] = blk & 0xff;
+    var ks = new Uint8Array(await c.subtle.sign('HMAC', encHmacKey, ctrIn));
+    var base = blk * 32;
+    for (var j = 0; j < 32 && base + j < ct.length; j++) {
+      pt[base + j] = ct[base + j] ^ ks[j];
+    }
+  }
+  return rhNormalizeMigrationConfigPayload(JSON.parse(rhBytesToUtf8(pt)));
+}
+
 function rhBuildAppsScriptBackupCode(cfg) {
   cfg = cfg || {};
-  var srcUrl = String(cfg.sourceUrl || 'https://qfnlnaaamgbdfpapalvc.supabase.co').replace(/'/g, "\\'");
-  var tgtUrl = String(cfg.targetUrl || '').replace(/'/g, "\\'");
-  var driveFolderId = String(cfg.driveFolderId || '').replace(/'/g, "\\'");
+  var encryptedGsVault = (cfg.encryptedGsVault && typeof cfg.encryptedGsVault === 'object') ? cfg.encryptedGsVault : null;
+  var encryptedJson = encryptedGsVault ? JSON.stringify(encryptedGsVault) : '';
   return [
     '/**',
     ' * ReHolz HRIS — Backup Delta Harian Tengah Malam (00:00 WIB) ke Google Drive',
-    ' * Tahan batas waktu eksekusi 5-6 menit Google Apps Script (time-budget 4.5 menit + resume trigger otomatis).',
-    ' * Jalankan setupMidnightTrigger() sekali. Simpan SOURCE_SERVICE_ROLE_KEY (dan opsional TARGET_SERVICE_ROLE_KEY) di Script Properties.',
+    ' * Keamanan Password: Seluruh URL & Service Role Key dienkripsi (PBKDF2-SHA256 + HMAC-SHA256-CTR + Encrypt-then-MAC).',
+    ' * Cara pakai:',
+    ' *   1. Jalankan unlockBackupConfig("PASSWORD_KONFIGURASI_ANDA") sekali untuk membuka konfigurasi terenkripsi.',
+    ' *   2. Jalankan setupMidnightTrigger() untuk menjadwalkan backup otomatis tiap 00:00 WIB.',
+    ' *   3. Jalankan lockBackupConfig() kapan saja untuk mengunci kembali konfigurasi.',
     ' */',
-    "var SOURCE_SUPABASE_URL = '" + srcUrl + "';",
-    "var TARGET_SUPABASE_URL = '" + tgtUrl + "';",
-    "var DRIVE_FOLDER_ID = '" + driveFolderId + "';",
+    'var ENCRYPTED_CONFIG_JSON = ' + JSON.stringify(encryptedJson) + ';',
     "var DELTA_TABLES = ['absensi', 'pengajuan_cuti', 'sales_checkpoints', 'reimbursement_requests', 'notifikasi', 'activity_logs'];",
     "var MASTER_TABLES = ['karyawan', 'lokasi_kantor', 'rh_app_rules', 'master_cuti'];",
     'var MAX_EXEC_MS = 270000; // 4.5 menit (aman di bawah limit 6 menit Apps Script)',
     'var PAGE_SIZE = 500;',
     'var TARGET_BATCH_SIZE = 200;',
     '',
-    'function setupMidnightTrigger() {',
-    '  deleteTriggersByHandler_(\'runMidnightDeltaBackup\');',
-    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
+    'function unlockBackupConfig(password) {',
+    '  var cfg = decryptBackupConfig_(password);',
+    '  var props = PropertiesService.getScriptProperties();',
+    "  props.setProperty('REHOLZ_UNLOCKED_CONFIG_JSON', JSON.stringify(cfg));",
+    '  return { ok: true, sourceUrl: cfg.sourceUrl, hasSourceKey: !!cfg.sourceServiceKey, hasTarget: !!(cfg.targetUrl && cfg.targetServiceKey) };',
+    '}',
+    '',
+    'function lockBackupConfig() {',
+    '  var props = PropertiesService.getScriptProperties();',
+    "  props.deleteProperty('REHOLZ_UNLOCKED_CONFIG_JSON');",
+    "  props.deleteProperty('REHOLZ_CONFIG_PASSWORD');",
+    '  return { ok: true, locked: true };',
+    '}',
+    '',
+    'function resolveBackupConfig_(optionalPassword) {',
+    '  if (optionalPassword) {',
+    '    var freshCfg = decryptBackupConfig_(optionalPassword);',
+    "    PropertiesService.getScriptProperties().setProperty('REHOLZ_UNLOCKED_CONFIG_JSON', JSON.stringify(freshCfg));",
+    '    return freshCfg;',
+    '  }',
+    '  var props = PropertiesService.getScriptProperties();',
+    "  var savedPwd = props.getProperty('REHOLZ_CONFIG_PASSWORD');",
+    '  if (savedPwd) return decryptBackupConfig_(savedPwd);',
+    "  var unlockedRaw = props.getProperty('REHOLZ_UNLOCKED_CONFIG_JSON');",
+    '  if (unlockedRaw) return JSON.parse(unlockedRaw);',
+    "  throw new Error('Konfigurasi terenkripsi masih terkunci. Jalankan unlockBackupConfig(\"PASSWORD_ANDA\") terlebih dahulu.');",
+    '}',
+    '',
+    'function decryptBackupConfig_(password) {',
+    "  if (!ENCRYPTED_CONFIG_JSON) throw new Error('Payload konfigurasi terenkripsi kosong. Unduh ulang file .gs dari menu Migrasi & Backup DB.');",
+    "  var pwd = String(password == null ? '' : password);",
+    "  if (!pwd) throw new Error('Password konfigurasi wajib diisi untuk membuka file .gs ini.');",
+    '  var env = JSON.parse(ENCRYPTED_CONFIG_JSON);',
+    '  var salt = gsToUnsigned_(Utilities.base64Decode(env.salt));',
+    '  var iv = gsToUnsigned_(Utilities.base64Decode(env.iv));',
+    '  var ct = gsToUnsigned_(Utilities.base64Decode(env.ciphertext));',
+    '  var tag = gsToUnsigned_(Utilities.base64Decode(env.tag));',
+    '  var iters = Number(env.iterations || 15000);',
+    "  var pwdBytes = gsToUnsigned_(Utilities.newBlob(pwd).getBytes());",
+    '  var dk = gsPbkdf2Sha256_(pwdBytes, salt, iters, 64);',
+    '  var encKey = dk.slice(0, 32);',
+    '  var macKey = dk.slice(32, 64);',
+    "  var prefix = gsToUnsigned_(Utilities.newBlob('REHOLZ_GS_V1').getBytes());",
+    '  var macInput = prefix.concat(salt, iv, ct);',
+    '  var expectedTag = gsHmacSha256_(macKey, macInput);',
+    '  var diff = expectedTag.length ^ tag.length;',
+    '  for (var i = 0; i < Math.min(expectedTag.length, tag.length); i++) {',
+    '    diff |= (expectedTag[i] ^ tag[i]) & 0xff;',
+    '  }',
+    "  if (diff !== 0) throw new Error('Password konfigurasi salah atau file .gs telah diubah.');",
+    '  var pt = new Array(ct.length);',
+    '  var blockCount = Math.ceil(ct.length / 32);',
+    '  for (var blk = 0; blk < blockCount; blk++) {',
+    '    var ctrIn = iv.concat([(blk >>> 24) & 0xff, (blk >>> 16) & 0xff, (blk >>> 8) & 0xff, blk & 0xff]);',
+    '    var ks = gsHmacSha256_(encKey, ctrIn);',
+    '    var base = blk * 32;',
+    '    for (var j = 0; j < 32 && base + j < ct.length; j++) {',
+    '      pt[base + j] = (ct[base + j] ^ ks[j]) & 0xff;',
+    '    }',
+    '  }',
+    "  var jsonStr = Utilities.newBlob(gsToSigned_(pt)).getDataAsString('UTF-8');",
+    '  return JSON.parse(jsonStr);',
+    '}',
+    '',
+    'function gsToSigned_(bytes) {',
+    '  var out = new Array(bytes.length);',
+    '  for (var i = 0; i < bytes.length; i++) { var b = bytes[i] & 0xff; out[i] = b > 127 ? b - 256 : b; }',
+    '  return out;',
+    '}',
+    '',
+    'function gsToUnsigned_(bytes) {',
+    '  var out = new Array(bytes.length);',
+    '  for (var i = 0; i < bytes.length; i++) out[i] = bytes[i] & 0xff;',
+    '  return out;',
+    '}',
+    '',
+    'function gsHmacSha256_(keyBytes, msgBytes) {',
+    '  return gsToUnsigned_(Utilities.computeHmacSha256Signature(gsToSigned_(msgBytes), gsToSigned_(keyBytes)));',
+    '}',
+    '',
+    'function gsPbkdf2Sha256_(passwordBytes, saltBytes, iterations, dkLen) {',
+    '  var out = [];',
+    '  var blocks = Math.ceil(dkLen / 32);',
+    '  for (var b = 1; b <= blocks; b++) {',
+    '    var blockSalt = saltBytes.concat([(b >>> 24) & 0xff, (b >>> 16) & 0xff, (b >>> 8) & 0xff, b & 0xff]);',
+    '    var u = gsHmacSha256_(passwordBytes, blockSalt);',
+    '    var t = u.slice();',
+    '    for (var c = 2; c <= iterations; c++) {',
+    '      u = gsHmacSha256_(passwordBytes, u);',
+    '      for (var k = 0; k < 32; k++) t[k] = (t[k] ^ u[k]) & 0xff;',
+    '    }',
+    '    for (var j = 0; j < 32 && out.length < dkLen; j++) out.push(t[j] & 0xff);',
+    '  }',
+    '  return out;',
+    '}',
+    '',
+    'function setupMidnightTrigger(password) {',
+    '  resolveBackupConfig_(password);',
+    "  deleteTriggersByHandler_('runMidnightDeltaBackup');",
+    "  deleteTriggersByHandler_('continueMidnightDeltaBackup');",
     "  ScriptApp.newTrigger('runMidnightDeltaBackup').timeBased().everyDays(1).atHour(0).nearMinute(5).inTimezone('Asia/Jakarta').create();",
     '}',
     '',
-    'function runMidnightDeltaBackup() {',
+    'function runMidnightDeltaBackup(password) {',
+    '  var cfg = resolveBackupConfig_(password);',
     '  var props = PropertiesService.getScriptProperties();',
-    "  var key = props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
-    "  if (!key) throw new Error('Set SOURCE_SERVICE_ROLE_KEY di Script Properties terlebih dahulu.');",
-    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
+    "  var key = cfg.sourceServiceKey || props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
+    "  if (!key) throw new Error('Service Role Key Sumber belum tersedia di konfigurasi.');",
+    "  deleteTriggersByHandler_('continueMidnightDeltaBackup');",
     "  var lastSync = props.getProperty('LAST_BACKUP_ISO') || new Date(Date.now() - 26 * 3600000).toISOString();",
     '  var nowIso = new Date().toISOString();',
     "  var stamp = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyyMMdd_HHmm');",
-    '  var rootFolder = DRIVE_FOLDER_ID ? DriveApp.getFolderById(DRIVE_FOLDER_ID) : DriveApp.getRootFolder();',
+    '  var rootFolder = cfg.driveFolderId ? DriveApp.getFolderById(cfg.driveFolderId) : DriveApp.getRootFolder();',
     "  var runFolder = rootFolder.createFolder('reholz_backup_' + stamp + '_WIB');",
-    '  var queue = DELTA_TABLES.map(function (t) { return { name: t, mode: \'delta\' }; }).concat(MASTER_TABLES.map(function (t) { return { name: t, mode: \'full\' }; }));',
+    "  var queue = DELTA_TABLES.map(function (t) { return { name: t, mode: 'delta' }; }).concat(MASTER_TABLES.map(function (t) { return { name: t, mode: 'full' }; }));",
     '  var state = { stamp: stamp, sinceIso: lastSync, nextSinceIso: nowIso, folderId: runFolder.getId(), queue: queue, tableIndex: 0, offset: 0, part: 1, counts: {} };',
     "  props.setProperty('BACKUP_STATE_JSON', JSON.stringify(state));",
     '  return processBackupQueue_();',
@@ -8099,13 +8478,14 @@ function rhBuildAppsScriptBackupCode(cfg) {
     '}',
     '',
     'function processBackupQueue_() {',
+    '  var cfg = resolveBackupConfig_();',
     '  var startMs = Date.now();',
     '  var props = PropertiesService.getScriptProperties();',
     "  var raw = props.getProperty('BACKUP_STATE_JSON');",
     "  if (!raw) return { ok: true, skipped: true, reason: 'No active backup cursor' };",
     '  var state = JSON.parse(raw);',
-    "  var key = props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
-    "  var tgtKey = props.getProperty('TARGET_SERVICE_ROLE_KEY');",
+    "  var key = cfg.sourceServiceKey || props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
+    "  var tgtKey = cfg.targetServiceKey || props.getProperty('TARGET_SERVICE_ROLE_KEY');",
     '  var folder = DriveApp.getFolderById(state.folderId);',
     '',
     '  while (state.tableIndex < state.queue.length) {',
@@ -8115,13 +8495,13 @@ function rhBuildAppsScriptBackupCode(cfg) {
     '      return { ok: true, paused: true, nextTableIndex: state.tableIndex, offset: state.offset };',
     '    }',
     '    var task = state.queue[state.tableIndex];',
-    '    var rows = fetchTablePage_(SOURCE_SUPABASE_URL, key, task.name, task.mode, state.sinceIso, state.offset, PAGE_SIZE);',
+    '    var rows = fetchTablePage_(cfg.sourceUrl, key, task.name, task.mode, state.sinceIso, state.offset, PAGE_SIZE);',
     '    if (rows.length > 0) {',
     "      var fname = task.name + '_part' + String(state.part).padStart(3, '0') + '.json';",
     '      folder.createFile(fname, JSON.stringify(rows), MimeType.PLAIN_TEXT);',
     '      state.counts[task.name] = (state.counts[task.name] || 0) + rows.length;',
-    '      if (TARGET_SUPABASE_URL && tgtKey) {',
-    '        syncRowsBatchToTarget_(TARGET_SUPABASE_URL, tgtKey, task.name, rows);',
+    '      if (cfg.targetUrl && tgtKey) {',
+    '        syncRowsBatchToTarget_(cfg.targetUrl, tgtKey, task.name, rows);',
     '      }',
     '    }',
     '    if (rows.length < PAGE_SIZE) {',
@@ -8134,15 +8514,15 @@ function rhBuildAppsScriptBackupCode(cfg) {
     '    }',
     '  }',
     '',
-    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
-    "  folder.createFile('_manifest.json', JSON.stringify({ exportedAt: state.nextSinceIso, since: state.sinceIso, source: SOURCE_SUPABASE_URL, counts: state.counts }, null, 2), MimeType.PLAIN_TEXT);",
+    "  deleteTriggersByHandler_('continueMidnightDeltaBackup');",
+    "  folder.createFile('_manifest.json', JSON.stringify({ exportedAt: state.nextSinceIso, since: state.sinceIso, source: cfg.sourceUrl, counts: state.counts }, null, 2), MimeType.PLAIN_TEXT);",
     "  props.setProperty('LAST_BACKUP_ISO', state.nextSinceIso);",
     "  props.deleteProperty('BACKUP_STATE_JSON');",
     '  return { ok: true, completed: true, folderId: state.folderId, counts: state.counts };',
     '}',
     '',
     'function scheduleContinuationTrigger_() {',
-    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
+    "  deleteTriggersByHandler_('continueMidnightDeltaBackup');",
     "  ScriptApp.newTrigger('continueMidnightDeltaBackup').timeBased().after(30 * 1000).create();",
     '}',
     '',
@@ -8181,10 +8561,12 @@ function rhBuildAppsScriptBackupCode(cfg) {
 
 function rhBuildColabMigrationNotebook(cfg) {
   cfg = cfg || {};
-  var srcRef = String(cfg.sourceRef || 'qfnlnaaamgbdfpapalvc');
-  var srcUrl = String(cfg.sourceUrl || 'https://qfnlnaaamgbdfpapalvc.supabase.co');
-  var tgtRef = String(cfg.targetRef || '');
-  var tgtUrl = String(cfg.targetUrl || '');
+  var vaultToken = '';
+  if (cfg.vaultToken) {
+    vaultToken = String(cfg.vaultToken);
+  } else if (cfg.encryptedVault && typeof cfg.encryptedVault === 'object') {
+    vaultToken = rhEncodeVaultToken(cfg.encryptedVault);
+  }
   var buckets = ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments'];
   var edgeFunctions = ['api', 'photo-retention-worker'];
   function cell(type, lines) {
@@ -8198,39 +8580,70 @@ function rhBuildColabMigrationNotebook(cfg) {
     metadata: { colab: { provenance: [], name: 'ReHolz_Full_Supabase_Migration.ipynb' }, kernelspec: { display_name: 'Python 3', name: 'python3' } },
     cells: [
       cell('markdown', [
-        '# ReHolz HRIS — Full Backup & Full Restore Supabase (Database + Storage + Edge Functions + Auth)',
+        '# ReHolz HRIS — Full Backup & Full Restore Supabase (Dilindungi Password)',
         '',
-        'Notebook ini memindahkan seluruh proyek (PostgreSQL via Session Pooler `pg_dump`/`pg_restore`, seluruh bucket Storage via `Service Role Key` tanpa S3 key terpisah, serta Edge Functions via Supabase CLI + PAT).'
+        'Notebook ini memindahkan seluruh proyek (PostgreSQL via Session Pooler `pg_dump`/`pg_restore`, 4 bucket Storage via `Service Role Key`, serta Edge Functions via Supabase CLI + PAT).',
+        '',
+        '**Keamanan Password**: Seluruh konfigurasi database disimpan dalam format terenkripsi AES-256-GCM (`PBKDF2-SHA256`) dan hanya dapat dijalankan setelah Anda memasukkan password konfigurasi pada Sel 2.'
       ]),
       cell('code', [
-        '#@title 1. Pasang Google Drive & Alat (PostgreSQL Client, requests, Supabase CLI)',
+        '#@title 1. Pasang Google Drive & Alat (PostgreSQL Client, cryptography, requests, Supabase CLI)',
         'from google.colab import drive',
         "drive.mount('/content/drive')",
         '!apt-get -qq update && apt-get -qq install -y postgresql-client unzip',
-        '!pip -q install requests',
+        '!pip -q install requests cryptography',
         '!npm install -g supabase@latest >/dev/null 2>&1 || curl -fsSL https://raw.githubusercontent.com/supabase/cli/main/install.sh | sh',
         "!mkdir -p '/content/drive/MyDrive/ReHolz_Backups'",
-        'print("Siap: Postgres client, requests, dan Supabase CLI terpasang.")'
+        'print("Siap: Postgres client, cryptography, requests, dan Supabase CLI terpasang.")'
       ]),
       cell('code', [
-        '#@title 2. Konfigurasi Sumber & Target (Cukup Service Role Key + Pooler + PAT, tanpa S3 key)',
-        'import getpass, os',
-        "os.environ['SRC_PROJECT_REF'] = " + JSON.stringify(srcRef),
-        "os.environ['SRC_SUPABASE_URL'] = " + JSON.stringify(srcUrl),
-        "os.environ['TGT_PROJECT_REF'] = " + JSON.stringify(tgtRef) + " or input('Target Project Ref: ').strip()",
-        "os.environ['TGT_SUPABASE_URL'] = " + JSON.stringify(tgtUrl) + " or input('Target Supabase URL: ').strip()",
-        "os.environ['SRC_SERVICE_KEY'] = getpass.getpass('Source Service Role Key: ')",
-        "os.environ['TGT_SERVICE_KEY'] = getpass.getpass('Target Service Role Key: ')",
-        "os.environ['SRC_POOLER_URI'] = getpass.getpass('Source Session Pooler URI (postgres://...): ')",
-        "os.environ['TGT_POOLER_URI'] = getpass.getpass('Target Session Pooler URI (postgres://...): ')",
-        "os.environ['SUPABASE_ACCESS_TOKEN'] = getpass.getpass('Supabase PAT (Personal Access Token): ')",
-        "os.environ['DRIVE_OUT_DIR'] = '/content/drive/MyDrive/ReHolz_Backups/' + os.environ['SRC_PROJECT_REF']",
-        "os.makedirs(os.environ['DRIVE_OUT_DIR'], exist_ok=True)"
+        '#@title 2. Buka Konfigurasi Database Terenkripsi dengan Password',
+        'import base64, getpass, hashlib, json, os',
+        'from cryptography.hazmat.primitives.ciphers.aead import AESGCM',
+        '',
+        'EMBEDDED_VAULT_TOKEN = ' + JSON.stringify(vaultToken),
+        "os.environ['RH_CONFIG_UNLOCKED'] = '0'",
+        'token = EMBEDDED_VAULT_TOKEN.strip() or getpass.getpass("Tempel Token Konfigurasi (REHOLZ_VAULT_V1:...): ").strip()',
+        'if not token:',
+        '    raise RuntimeError("Token konfigurasi kosong. Salin dari menu Migrasi & Backup DB terlebih dahulu.")',
+        'if token.startswith("REHOLZ_VAULT_V1:"):',
+        '    b64 = token.split("REHOLZ_VAULT_V1:", 1)[1].strip().replace("-", "+").replace("_", "/")',
+        '    b64 += "=" * ((4 - len(b64) % 4) % 4)',
+        '    vault = json.loads(base64.b64decode(b64).decode("utf-8"))',
+        'else:',
+        '    vault = json.loads(token)',
+        'password = getpass.getpass("Masukkan Password Konfigurasi ReHolz: ")',
+        'if not password:',
+        '    raise RuntimeError("Password konfigurasi wajib diisi.")',
+        'try:',
+        '    salt = base64.b64decode(vault["salt"])',
+        '    iv = base64.b64decode(vault["iv"])',
+        '    ct = base64.b64decode(vault["ciphertext"])',
+        '    iters = int(vault.get("iterations", 210000))',
+        '    key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters, dklen=32)',
+        '    cfg = json.loads(AESGCM(key).decrypt(iv, ct, None).decode("utf-8"))',
+        'except Exception as exc:',
+        '    raise RuntimeError("Password konfigurasi salah atau token rusak.") from exc',
+        '',
+        "os.environ['SRC_PROJECT_REF'] = str(cfg.get('sourceRef') or '')",
+        "os.environ['SRC_SUPABASE_URL'] = str(cfg.get('sourceUrl') or '')",
+        "os.environ['TGT_PROJECT_REF'] = str(cfg.get('targetRef') or '')",
+        "os.environ['TGT_SUPABASE_URL'] = str(cfg.get('targetUrl') or '')",
+        "os.environ['SRC_SERVICE_KEY'] = str(cfg.get('sourceServiceKey') or '')",
+        "os.environ['TGT_SERVICE_KEY'] = str(cfg.get('targetServiceKey') or '')",
+        "os.environ['SRC_POOLER_URI'] = str(cfg.get('sourcePooler') or '')",
+        "os.environ['TGT_POOLER_URI'] = str(cfg.get('targetPooler') or '')",
+        "os.environ['SUPABASE_ACCESS_TOKEN'] = str(cfg.get('pat') or '')",
+        "os.environ['DRIVE_OUT_DIR'] = '/content/drive/MyDrive/ReHolz_Backups/' + (os.environ['SRC_PROJECT_REF'] or 'reholz')",
+        "os.makedirs(os.environ['DRIVE_OUT_DIR'], exist_ok=True)",
+        "os.environ['RH_CONFIG_UNLOCKED'] = '1'",
+        'print("Konfigurasi terbuka:", os.environ["SRC_PROJECT_REF"], "->", os.environ["TGT_PROJECT_REF"] or "(Belum ada target)")'
       ]),
       cell('code', [
         '#@title 3. Full Backup Database (Roles + Schema + Data + Auth) ke Google Drive',
         '%%bash',
         'set -e',
+        'if [ "${RH_CONFIG_UNLOCKED:-0}" != "1" ]; then echo "ERROR: Konfigurasi terkunci. Jalankan Sel 2 dan masukkan password terlebih dahulu."; exit 1; fi',
         'STAMP=$(date +"%Y%m%d_%H%M%S")',
         'OUT="$DRIVE_OUT_DIR/db_$STAMP"',
         'mkdir -p "$OUT"',
@@ -8242,6 +8655,7 @@ function rhBuildColabMigrationNotebook(cfg) {
       cell('code', [
         '#@title 4. Full Sync Semua Bucket Storage (' + buckets.join(', ') + ') via Service Role Key',
         'import os, requests, urllib.parse',
+        "assert os.environ.get('RH_CONFIG_UNLOCKED') == '1', 'Konfigurasi terkunci! Jalankan Sel 2 dan masukkan password terlebih dahulu.'",
         "BUCKETS = " + JSON.stringify(buckets),
         "src_url, src_key = os.environ['SRC_SUPABASE_URL'].rstrip('/'), os.environ['SRC_SERVICE_KEY']",
         "tgt_url, tgt_key = os.environ['TGT_SUPABASE_URL'].rstrip('/'), os.environ['TGT_SERVICE_KEY']",
@@ -8278,6 +8692,7 @@ function rhBuildColabMigrationNotebook(cfg) {
         '#@title 5. Restore Database ke Target + Deploy Ulang Edge Functions (' + edgeFunctions.join(', ') + ')',
         '%%bash',
         'set -e',
+        'if [ "${RH_CONFIG_UNLOCKED:-0}" != "1" ]; then echo "ERROR: Konfigurasi terkunci. Jalankan Sel 2 dan masukkan password terlebih dahulu."; exit 1; fi',
         'pg_restore --dbname="$TGT_POOLER_URI" --no-owner --no-privileges --clean --if-exists "$DRIVE_OUT_DIR/latest_db/full_db.dump"',
         'for FN in ' + edgeFunctions.join(' ') + '; do',
         '  supabase functions download "$FN" --project-ref "$SRC_PROJECT_REF"',
@@ -8298,8 +8713,18 @@ window.rhShouldNotifyGlobalError = rhShouldNotifyGlobalError;
 window.rhEmpComboOptions = rhEmpComboOptions;
 window.rhEmpComboValue = rhEmpComboValue;
 window.rhComputeApproverNotificationState = rhComputeApproverNotificationState;
+window.rhNormalizeMigrationVault = rhNormalizeMigrationVault;
+window.rhNormalizeMigrationConfigPayload = rhNormalizeMigrationConfigPayload;
+window.rhEncryptMigrationVault = rhEncryptMigrationVault;
+window.rhDecryptMigrationVault = rhDecryptMigrationVault;
+window.rhEncodeVaultToken = rhEncodeVaultToken;
+window.rhDecodeVaultToken = rhDecodeVaultToken;
+window.rhEncryptGsVault = rhEncryptGsVault;
+window.rhDecryptGsVault = rhDecryptGsVault;
 window.rhBuildAppsScriptBackupCode = rhBuildAppsScriptBackupCode;
 window.rhBuildColabMigrationNotebook = rhBuildColabMigrationNotebook;
+window.RH_MIGRATION_VAULT_STORAGE_KEY = RH_MIGRATION_VAULT_STORAGE_KEY;
+window.RH_COLAB_DIRECT_URL = RH_COLAB_DIRECT_URL;
 
 window.rhWorkRules = {
   standardAreas: RH_STANDARD_AREAS,
@@ -18411,6 +18836,7 @@ function downloadAppHtml() {
     document.body.classList.remove('rh-reim-limited');
     restoreReimbursementMobileMount();
     try { setDeskNotifPanel(false); } catch (e) {}
+    try { if (typeof resetMigUI === 'function') resetMigUI(); } catch (e) {}
     var d = document.getElementById('rhDesk');
     if (d) d.setAttribute('aria-hidden', 'true');
   }
@@ -18697,7 +19123,7 @@ function downloadAppHtml() {
       cards.push({
         p: 'dbmigration',
         title: 'Migrasi & Backup DB',
-        badge: 'Full Backup · JSON',
+        badge: 'Vault · GS & Colab',
         tone: 'emerald',
         icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 5v6c0 1.66-4 3-9 3s-9-1.34-9-3V5"/><path d="M21 11v6c0 1.66-4 3-9 3s-9-1.34-9-3v-6"/></svg>'
       });
@@ -28771,7 +29197,51 @@ function renderIncentiveFormulaPage(){
   };
 
   /* ---------------- MIGRASI & FULL BACKUP DATABASE (SUPERADMIN ONLY) ---------------- */
-  var migUI = { unlocked: false, runningProbe: '', exportingJson: false, syncingTarget: false, allowNonEmptyTarget: false, targetUrl: '', targetRef: '', sourcePooler: '', sourceServiceKey: '', pat: '', targetPooler: '', targetServiceKey: '', sourceProbe: null, targetProbe: null };
+  var migUI = { unlocked: false, vaultPassword: '', savingConfig: false, runningProbe: '', targetUrl: '', targetRef: '', sourcePooler: '', sourceServiceKey: '', pat: '', targetPooler: '', targetServiceKey: '', sourceProbe: null, targetProbe: null };
+  function resetMigUI() {
+    migUI.unlocked = false;
+    migUI.vaultPassword = '';
+    migUI.savingConfig = false;
+    migUI.runningProbe = '';
+    migUI.targetUrl = '';
+    migUI.targetRef = '';
+    migUI.sourcePooler = '';
+    migUI.sourceServiceKey = '';
+    migUI.pat = '';
+    migUI.targetPooler = '';
+    migUI.targetServiceKey = '';
+    migUI.sourceProbe = null;
+    migUI.targetProbe = null;
+  }
+  function migReadVault() {
+    var rules = (window.rhWorkRules && typeof window.rhWorkRules.get === 'function') ? window.rhWorkRules.get() : null;
+    var fromRules = (rules && rules.migrationVault && typeof window.rhNormalizeMigrationVault === 'function')
+      ? window.rhNormalizeMigrationVault(rules.migrationVault)
+      : null;
+    if (fromRules) return fromRules;
+    try {
+      var raw = localStorage.getItem(window.RH_MIGRATION_VAULT_STORAGE_KEY || 'rh_migration_vault_v1');
+      if (raw && typeof window.rhNormalizeMigrationVault === 'function') {
+        return window.rhNormalizeMigrationVault(JSON.parse(raw));
+      }
+    } catch (e) {}
+    return null;
+  }
+  async function migSaveVaultToStores(vaultObj) {
+    var normalized = window.rhNormalizeMigrationVault(vaultObj);
+    if (!normalized) throw new Error('Vault konfigurasi tidak valid.');
+    try {
+      localStorage.setItem(window.RH_MIGRATION_VAULT_STORAGE_KEY || 'rh_migration_vault_v1', JSON.stringify(normalized));
+    } catch (e) {}
+    var remoteSaved = false;
+    if (window.rhWorkRules && typeof window.rhWorkRules.get === 'function' && typeof window.rhWorkRules.save === 'function') {
+      var currentRules = window.rhWorkRules.get() || {};
+      var nextRules = Object.assign({}, currentRules, { migrationVault: normalized });
+      var res = await window.rhWorkRules.save(nextRules);
+      remoteSaved = !!(res && res.remoteSynced);
+    }
+    return { remoteSaved: remoteSaved, vault: normalized };
+  }
   function migReadLogs() {
     try { var arr = JSON.parse(localStorage.getItem('rh_migration_logs_v1') || '[]'); return Array.isArray(arr) ? arr : []; }
     catch (e) { return []; }
@@ -28794,24 +29264,90 @@ function renderIncentiveFormulaPage(){
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
+  function migCopyTextSafe(text) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(String(text || '')).then(function () { return true; }).catch(function () { return false; });
+      }
+    } catch (e) {}
+    return Promise.resolve(false);
+  }
+  function migFormatTimestampWib(iso) {
+    if (!iso) return '';
+    try {
+      var t = new Date(iso).getTime();
+      if (!isFinite(t)) return '';
+      var jkt = new Date(t + 7 * 3600000);
+      return jkt.toISOString().slice(0, 10) + ' ' + jkt.toISOString().slice(11, 16) + ' WIB';
+    } catch (e) { return ''; }
+  }
+  function migCurrentConfigPayload(srcRef, srcUrl) {
+    return {
+      sourceRef: srcRef,
+      sourceUrl: srcUrl,
+      sourceServiceKey: migUI.sourceServiceKey || '',
+      sourcePooler: migUI.sourcePooler || '',
+      pat: migUI.pat || '',
+      targetRef: migUI.targetRef || '',
+      targetUrl: migUI.targetUrl || '',
+      targetServiceKey: migUI.targetServiceKey || '',
+      targetPooler: migUI.targetPooler || ''
+    };
+  }
+  function migApplyDecryptedConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    migUI.sourceServiceKey = String(cfg.sourceServiceKey || '');
+    migUI.sourcePooler = String(cfg.sourcePooler || '');
+    migUI.pat = String(cfg.pat || '');
+    migUI.targetRef = String(cfg.targetRef || '');
+    migUI.targetUrl = String(cfg.targetUrl || '');
+    migUI.targetServiceKey = String(cfg.targetServiceKey || '');
+    migUI.targetPooler = String(cfg.targetPooler || '');
+  }
   function renderDbMigrationPage() {
     var root = document.getElementById('rkp-dbmigration');
     if (!root) return;
     if (desktopRole() !== 'SUPERADMIN') {
-      root.innerHTML = '<section class="rk-card"><div class="rk-empty">Halaman Migrasi & Backup DB hanya tersedia untuk Superadmin.</div></section>';
+      root.innerHTML = '<section class="rk-card"><div class="rk-empty">Halaman Migrasi &amp; Backup DB hanya tersedia untuk Superadmin.</div></section>';
       return;
     }
     var srcUrl = String(window.SUPABASE_URL || 'https://qfnlnaaamgbdfpapalvc.supabase.co');
     var srcRef = (srcUrl.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i) || [])[1] || 'qfnlnaaamgbdfpapalvc';
-    var unlockBar = migUI.unlocked
-      ? '<div class="rk-mig-security on"><span>🔓 Secret Terbuka</span><button type="button" class="rk-mini ghost" id="rkMigLockBtn">Kunci Secret</button></div>'
-      : '<div class="rk-mig-security"><span>🔐 Secret Terkunci</span><button type="button" class="rk-mini primary" id="rkMigUnlockBtn">Buka Secret dengan PIN</button></div>';
+    var savedVault = migReadVault();
+    var hasVault = !!savedVault;
+    var isLocked = hasVault && !migUI.unlocked;
+    var canEdit = !isLocked;
+    var savedTimeStr = savedVault && savedVault.updatedAt ? migFormatTimestampWib(savedVault.updatedAt) : '';
+
+    var unlockBar = '';
+    if (isLocked) {
+      unlockBar = '<div class="rk-mig-security">' +
+        '<span>🔐 Konfigurasi Database Tersimpan &amp; Terkunci' + (savedTimeStr ? (' · ' + escH(savedTimeStr)) : '') + '</span>' +
+        '<button type="button" class="rk-mini primary" id="rkMigUnlockBtn">Buka Konfigurasi dengan Password</button>' +
+      '</div>';
+    } else if (hasVault) {
+      unlockBar = '<div class="rk-mig-security on">' +
+        '<span>🔓 Konfigurasi Terbuka' + (savedTimeStr ? (' · Disimpan ' + escH(savedTimeStr)) : '') + '</span>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="rk-mini primary" id="rkMigSaveConfigBtn"' + (migUI.savingConfig ? ' disabled' : '') + '>' + (migUI.savingConfig ? 'Menyimpan…' : 'Simpan Konfigurasi') + '</button>' +
+          '<button type="button" class="rk-mini ghost" id="rkMigChangePwdBtn">Ubah Password</button>' +
+          '<button type="button" class="rk-mini ghost" id="rkMigLockBtn">Kunci Konfigurasi</button>' +
+        '</div>' +
+      '</div>';
+    } else {
+      unlockBar = '<div class="rk-mig-security">' +
+        '<span>🛡️ Belum ada konfigurasi tersimpan. Isi konfigurasi lalu simpan dengan password Anda.</span>' +
+        '<button type="button" class="rk-mini primary" id="rkMigSaveConfigBtn"' + (migUI.savingConfig ? ' disabled' : '') + '>' + (migUI.savingConfig ? 'Menyimpan…' : 'Simpan Konfigurasi') + '</button>' +
+      '</div>';
+    }
+
     function secretField(label, key, placeholder) {
-      var val = String(migUI[key] || '');
-      var type = migUI.unlocked ? 'text' : 'password';
+      var val = isLocked ? '' : String(migUI[key] || '');
+      var type = canEdit && (!hasVault || migUI.unlocked) ? (migUI['_show_' + key] ? 'text' : 'password') : 'password';
+      var ph = isLocked ? 'Terkunci — buka dengan password konfigurasi' : (placeholder || '');
       return '<label class="rk-mig-field"><span>' + escH(label) + '</span><div class="rk-mig-secret-wrap">' +
-        '<input type="' + type + '" class="rk-in" data-mig-key="' + escH(key) + '" value="' + escH(val) + '" placeholder="' + escH(placeholder || '') + '"' + (migUI.unlocked ? '' : ' readonly') + '>' +
-        '<button type="button" class="rk-mig-eye" data-mig-eye="1" title="' + (migUI.unlocked ? 'Kunci secret' : 'Lihat/ubah secret') + '" aria-label="Toggle lihat secret">' + (migUI.unlocked ? '🙈' : '👁') + '</button>' +
+        '<input type="' + type + '" class="rk-in" data-mig-key="' + escH(key) + '" value="' + escH(val) + '" placeholder="' + escH(ph) + '"' + (isLocked ? ' disabled' : '') + '>' +
+        '<button type="button" class="rk-mig-eye" data-mig-eye="' + escH(key) + '" title="' + (isLocked ? 'Buka dengan password' : (migUI['_show_' + key] ? 'Sembunyikan' : 'Tampilkan')) + '" aria-label="Toggle lihat secret">' + (isLocked ? '🔒' : (migUI['_show_' + key] ? '🙈' : '👁')) + '</button>' +
       '</div></label>';
     }
     var srcProbeTxt = migUI.sourceProbe
@@ -28823,12 +29359,17 @@ function renderIncentiveFormulaPage(){
     var tgtBadge = (migUI.targetProbe && migUI.targetProbe.raw && migUI.targetProbe.raw.isEmptyProject)
       ? '<span class="rk-pill ok">Kosong · Siap</span>'
       : '<span class="rk-pill info">Tujuan</span>';
+    var statusBadge = hasVault
+      ? (isLocked ? '<span class="rk-pill info">Terkunci Password</span>' : '<span class="rk-pill ok">Vault Aktif</span>')
+      : '<span class="rk-pill warn">Belum Disimpan</span>';
+    var colabUrl = String(window.RH_COLAB_DIRECT_URL || 'https://colab.research.google.com/github/hrmbm/reholz/blob/main/colab/ReHolz_Full_Supabase_Migration.ipynb');
     var logs = migReadLogs();
+
     root.innerHTML =
       '<div class="rk-card">' +
         '<div class="rk-mig-tophead">' +
-          '<div><h3>Full Backup &amp; Migrasi Supabase</h3><div class="rk-card-sub">Postgres · Auth · 4 Storage Buckets · 2 Edge Functions</div></div>' +
-          '<span class="rk-pill ok">Full Package</span>' +
+          '<div><h3>Full Backup &amp; Migrasi Supabase</h3><div class="rk-card-sub">Vault Terenkripsi · Postgres · Auth · 4 Storage Buckets · 2 Edge Functions</div></div>' +
+          statusBadge +
         '</div>' +
         unlockBar +
         '<div class="rk-mig-grid">' +
@@ -28838,30 +29379,33 @@ function renderIncentiveFormulaPage(){
             secretField('Service Role Key Sumber', 'sourceServiceKey', 'eyJhbGciOi...') +
             secretField('Session Pooler URI Sumber (Opsional · Colab)', 'sourcePooler', 'postgres://postgres.' + srcRef + ':***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
             secretField('Supabase PAT (Opsional · Cek Edge Functions)', 'pat', 'sbp_...') +
-            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeSrc"' + (migUI.runningProbe === 'source' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'source' ? 'Menguji…' : 'Test Ringan Sumber') + '</button></div>' +
+            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeSrc"' + ((migUI.runningProbe === 'source' || isLocked) ? ' disabled' : '') + '>' + (migUI.runningProbe === 'source' ? 'Menguji…' : 'Test Ringan Sumber') + '</button></div>' +
             srcProbeTxt +
           '</section>' +
           '<section class="rk-mig-card target">' +
             '<div class="rk-mig-card-head"><h4>Target Supabase Baru</h4>' + tgtBadge + '</div>' +
-            '<label class="rk-mig-field"><span>Project Ref Target</span><input type="text" class="rk-in" id="rkMigTargetRef" data-mig-plain="targetRef" value="' + escH(migUI.targetRef) + '" placeholder="contoh: abcd1234efgh5678"></label>' +
-            '<label class="rk-mig-field"><span>URL Supabase Target</span><input type="url" class="rk-in" id="rkMigTargetUrl" data-mig-plain="targetUrl" value="' + escH(migUI.targetUrl) + '" placeholder="https://abcd1234efgh5678.supabase.co"></label>' +
+            '<label class="rk-mig-field"><span>Project Ref Target</span><input type="text" class="rk-in" id="rkMigTargetRef" data-mig-plain="targetRef" value="' + escH(isLocked ? '' : migUI.targetRef) + '" placeholder="' + (isLocked ? 'Terkunci — buka dengan password konfigurasi' : 'contoh: abcd1234efgh5678') + '"' + (isLocked ? ' disabled' : '') + '></label>' +
+            '<label class="rk-mig-field"><span>URL Supabase Target</span><input type="url" class="rk-in" id="rkMigTargetUrl" data-mig-plain="targetUrl" value="' + escH(isLocked ? '' : migUI.targetUrl) + '" placeholder="' + (isLocked ? 'Terkunci — buka dengan password konfigurasi' : 'https://abcd1234efgh5678.supabase.co') + '"' + (isLocked ? ' disabled' : '') + '></label>' +
             secretField('Service Role Key Target', 'targetServiceKey', 'eyJhbGciOi...') +
             secretField('Session Pooler URI Target (Opsional · Colab)', 'targetPooler', 'postgres://postgres.target:***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
-            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeTgt"' + (migUI.runningProbe === 'target' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'target' ? 'Menguji…' : 'Test Ringan Target') + '</button></div>' +
+            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeTgt"' + ((migUI.runningProbe === 'target' || isLocked) ? ' disabled' : '') + '>' + (migUI.runningProbe === 'target' ? 'Menguji…' : 'Test Ringan Target') + '</button></div>' +
             tgtProbeTxt +
           '</section>' +
         '</div>' +
+        (canEdit
+          ? '<div class="rk-mig-actions" style="margin-top:14px;justify-content:flex-end">' +
+              '<button type="button" class="rk-btn" id="rkMigSaveConfigMainBtn"' + (migUI.savingConfig ? ' disabled' : '') + '>' + (migUI.savingConfig ? 'Menyimpan Konfigurasi…' : 'Simpan Konfigurasi Aman') + '</button>' +
+            '</div>'
+          : '') +
       '</div>' +
       '<div class="rk-card" style="margin:16px 0">' +
         '<div class="rk-mig-tophead" style="margin-bottom:10px">' +
-          '<h4>Ekspor &amp; Restore Langsung</h4>' +
-          '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#3D5948;cursor:pointer"><input type="checkbox" id="rkMigAllowNonEmpty"' + (migUI.allowNonEmptyTarget ? ' checked' : '') + '> Izinkan timpa jika Target tidak kosong</label>' +
+          '<div><h4>Google Colab &amp; Apps Script (Dilindungi Password)</h4><div class="rk-card-sub">Buka langsung di Google Colab atau unduh file .gs / .ipynb terenkripsi</div></div>' +
         '</div>' +
         '<div class="rk-mig-actions" style="margin-top:0">' +
-          '<button type="button" class="rk-btn" id="rkMigDownloadJsonBtn"' + (migUI.exportingJson ? ' disabled' : '') + '>' + (migUI.exportingJson ? 'Menyiapkan Backup…' : 'Unduh Backup JSON') + '</button>' +
-          '<button type="button" class="rk-btn" id="rkMigSyncTargetBtn"' + (migUI.syncingTarget ? ' disabled' : '') + '>' + (migUI.syncingTarget ? 'Menyalin Data &amp; Storage…' : 'Restore Data &amp; Storage ke Target') + '</button>' +
+          '<a class="rk-btn" id="rkMigOpenColabBtn" href="' + escH(colabUrl) + '" target="_blank" rel="noopener noreferrer">Buka Google Colab (Siap Pakai)</a>' +
+          '<button type="button" class="rk-btn ghost" id="rkMigDownloadColabBtn">Unduh Colab Terenkripsi (.ipynb)</button>' +
           '<button type="button" class="rk-btn ghost" id="rkMigDownloadGsBtn">Unduh Apps Script 00:00 WIB (.gs)</button>' +
-          '<button type="button" class="rk-btn ghost" id="rkMigDownloadIpBtn">Unduh Colab Full Restore (.ipynb)</button>' +
         '</div>' +
       '</div>' +
       '<div class="rk-card">' +
@@ -28888,45 +29432,150 @@ function renderIncentiveFormulaPage(){
         }
       });
     });
-    async function unlockSecretsWithPin() {
-      if (migUI.unlocked) { migUI.unlocked = false; renderDbMigrationPage(); return; }
-      var shade = document.getElementById('rkMigPinShade');
+
+    function ensurePwdModal() {
+      var shade = document.getElementById('rkMigPwdShade');
       if (!shade) {
         shade = document.createElement('div');
-        shade.id = 'rkMigPinShade';
+        shade.id = 'rkMigPwdShade';
         shade.className = 'rk-emp-modal-shade';
-        shade.innerHTML = '<section class="rk-emp-modal" style="max-width:380px;padding:20px" role="dialog" aria-modal="true"><h3 style="margin-bottom:8px">Verifikasi PIN Superadmin</h3><p style="font-size:13px;color:#5E6E63;margin-bottom:12px">Masukkan PIN akun Anda untuk melihat atau mengubah secret migrasi.</p><input id="rkMigPinInput" type="password" inputmode="numeric" class="rk-in" placeholder="Masukkan PIN…" style="width:100%;margin-bottom:12px"><div id="rkMigPinErr" style="color:#B42318;font-size:12px;margin-bottom:10px"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="rk-btn ghost" id="rkMigPinCancel">Batal</button><button type="button" class="rk-btn" id="rkMigPinConfirm">Verifikasi</button></div></section>';
+        shade.innerHTML = '<section class="rk-emp-modal" style="max-width:420px;padding:20px" role="dialog" aria-modal="true">' +
+          '<h3 id="rkMigPwdTitle" style="margin-bottom:6px">Password Konfigurasi</h3>' +
+          '<p id="rkMigPwdDesc" style="font-size:13px;color:#5E6E63;margin-bottom:12px"></p>' +
+          '<div id="rkMigPwdFields"></div>' +
+          '<div id="rkMigPwdErr" style="color:#B42318;font-size:12px;margin:8px 0 10px"></div>' +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+            '<button type="button" class="rk-btn ghost" id="rkMigPwdCancel">Batal</button>' +
+            '<button type="button" class="rk-btn" id="rkMigPwdConfirm">Lanjutkan</button>' +
+          '</div>' +
+        '</section>';
         document.body.appendChild(shade);
       }
-      var pinIn = document.getElementById('rkMigPinInput'), errEl = document.getElementById('rkMigPinErr');
-      if (pinIn) pinIn.value = '';
+      return shade;
+    }
+
+    function openUnlockPasswordModal(onUnlocked) {
+      var vault = migReadVault();
+      if (!vault) { rkToast('Belum ada konfigurasi tersimpan.'); return; }
+      var shade = ensurePwdModal();
+      document.getElementById('rkMigPwdTitle').textContent = 'Buka Konfigurasi Database';
+      document.getElementById('rkMigPwdDesc').textContent = 'Masukkan password konfigurasi yang Anda buat untuk membuka secret & ekspor.';
+      document.getElementById('rkMigPwdFields').innerHTML =
+        '<label class="rk-mig-field"><span>Password Konfigurasi</span><input id="rkMigPwdInput1" type="password" class="rk-in" placeholder="Masukkan password…" autocomplete="current-password"></label>';
+      var errEl = document.getElementById('rkMigPwdErr');
       if (errEl) errEl.textContent = '';
       shade.classList.add('on');
-      if (pinIn) pinIn.focus();
-      document.getElementById('rkMigPinCancel').onclick = function () { shade.classList.remove('on'); };
-      document.getElementById('rkMigPinConfirm').onclick = async function () {
-        var pin = String(pinIn && pinIn.value || '').trim();
-        if (!pin) { if (errEl) errEl.textContent = 'PIN wajib diisi.'; return; }
-        this.disabled = true; this.textContent = 'Memeriksa…';
+      var inp1 = document.getElementById('rkMigPwdInput1');
+      if (inp1) inp1.focus();
+      document.getElementById('rkMigPwdCancel').onclick = function () { shade.classList.remove('on'); };
+      document.getElementById('rkMigPwdConfirm').textContent = 'Buka';
+      document.getElementById('rkMigPwdConfirm').onclick = async function () {
+        var pwd = String(inp1 && inp1.value || '');
+        if (!pwd) { if (errEl) errEl.textContent = 'Password wajib diisi.'; return; }
+        this.disabled = true; this.textContent = 'Membuka…';
         try {
-          var res = await api('verifyPinQuick', [S.user && S.user.nik, pin], 15000);
-          if (!res || res.ok === false) throw new Error((res && res.message) || 'PIN tidak sesuai.');
+          var cfg = await window.rhDecryptMigrationVault(vault, pwd);
+          migApplyDecryptedConfig(cfg);
           migUI.unlocked = true;
+          migUI.vaultPassword = pwd;
           shade.classList.remove('on');
-          migAppendLog('Unlock Secret', 'OK', 'Secret migrasi dibuka setelah verifikasi PIN');
+          migAppendLog('Buka Vault Konfigurasi', 'OK', 'Konfigurasi database berhasil didekripsi');
           renderDbMigrationPage();
+          if (typeof onUnlocked === 'function') onUnlocked(pwd);
         } catch (err) {
-          if (errEl) errEl.textContent = (err && err.message) || 'PIN tidak valid.';
+          if (errEl) errEl.textContent = (err && err.message) || 'Password konfigurasi salah.';
+          migAppendLog('Buka Vault Konfigurasi', 'GAGAL', (err && err.message) || 'Password salah');
         } finally {
-          this.disabled = false; this.textContent = 'Verifikasi';
+          this.disabled = false; this.textContent = 'Buka';
         }
       };
     }
-    var unBtn = document.getElementById('rkMigUnlockBtn'); if (unBtn) unBtn.onclick = unlockSecretsWithPin;
-    var lkBtn = document.getElementById('rkMigLockBtn'); if (lkBtn) lkBtn.onclick = unlockSecretsWithPin;
-    Array.prototype.forEach.call(root.querySelectorAll('[data-mig-eye]'), function (btn) { btn.onclick = unlockSecretsWithPin; });
+
+    function openSavePasswordModal(forceNewPassword, onSaved) {
+      var existingPwd = (!forceNewPassword && migUI.unlocked && migUI.vaultPassword) ? migUI.vaultPassword : '';
+      if (existingPwd) {
+        performSaveVault(existingPwd, onSaved);
+        return;
+      }
+      var shade = ensurePwdModal();
+      document.getElementById('rkMigPwdTitle').textContent = forceNewPassword ? 'Ubah Password Konfigurasi' : 'Simpan Konfigurasi Aman';
+      document.getElementById('rkMigPwdDesc').textContent = 'Buat password minimal 6 karakter untuk mengenkripsi konfigurasi ini serta file .gs dan Colab.';
+      document.getElementById('rkMigPwdFields').innerHTML =
+        '<label class="rk-mig-field" style="margin-bottom:10px"><span>Password Baru</span><input id="rkMigPwdInput1" type="password" class="rk-in" placeholder="Minimal 6 karakter…" autocomplete="new-password"></label>' +
+        '<label class="rk-mig-field"><span>Ulangi Password</span><input id="rkMigPwdInput2" type="password" class="rk-in" placeholder="Ketik ulang password…" autocomplete="new-password"></label>';
+      var errEl = document.getElementById('rkMigPwdErr');
+      if (errEl) errEl.textContent = '';
+      shade.classList.add('on');
+      var inp1 = document.getElementById('rkMigPwdInput1');
+      var inp2 = document.getElementById('rkMigPwdInput2');
+      if (inp1) inp1.focus();
+      document.getElementById('rkMigPwdCancel').onclick = function () { shade.classList.remove('on'); };
+      document.getElementById('rkMigPwdConfirm').textContent = 'Enkripsi & Simpan';
+      document.getElementById('rkMigPwdConfirm').onclick = async function () {
+        var p1 = String(inp1 && inp1.value || '');
+        var p2 = String(inp2 && inp2.value || '');
+        if (p1.length < 6) { if (errEl) errEl.textContent = 'Password minimal 6 karakter.'; return; }
+        if (p1 !== p2) { if (errEl) errEl.textContent = 'Konfirmasi password tidak cocok.'; return; }
+        this.disabled = true; this.textContent = 'Menyimpan…';
+        try {
+          await performSaveVault(p1, onSaved);
+          shade.classList.remove('on');
+        } catch (err) {
+          if (errEl) errEl.textContent = (err && err.message) || 'Gagal menyimpan konfigurasi.';
+        } finally {
+          this.disabled = false; this.textContent = 'Enkripsi & Simpan';
+        }
+      };
+    }
+
+    async function performSaveVault(password, onSaved) {
+      migUI.savingConfig = true;
+      renderDbMigrationPage();
+      try {
+        var actor = (window.S && S.user && (S.user.nama || S.user.nik)) || 'SUPERADMIN';
+        var payload = migCurrentConfigPayload(srcRef, srcUrl);
+        var vault = await window.rhEncryptMigrationVault(payload, password, { updatedBy: actor });
+        var savedRes = await migSaveVaultToStores(vault);
+        migUI.unlocked = true;
+        migUI.vaultPassword = password;
+        migAppendLog('Simpan Vault Konfigurasi', 'OK', savedRes.remoteSaved ? 'Tersimpan terenkripsi di server & perangkat' : 'Tersimpan terenkripsi di penyimpanan lokal');
+        rkToast(savedRes.remoteSaved ? 'Konfigurasi aman tersimpan di server.' : 'Konfigurasi aman tersimpan.');
+        if (typeof onSaved === 'function') await onSaved(savedRes.vault, password);
+      } catch (err) {
+        var msg = (err && err.message) || 'Gagal menyimpan konfigurasi.';
+        migAppendLog('Simpan Vault Konfigurasi', 'GAGAL', msg);
+        rkToast(msg);
+        throw err;
+      } finally {
+        migUI.savingConfig = false;
+        renderDbMigrationPage();
+      }
+    }
+
+    function lockConfigNow() {
+      resetMigUI();
+      migAppendLog('Kunci Vault Konfigurasi', 'OK', 'Konfigurasi dikunci kembali');
+      rkToast('Konfigurasi dikunci.');
+      renderDbMigrationPage();
+    }
+
+    var unBtn = document.getElementById('rkMigUnlockBtn'); if (unBtn) unBtn.onclick = function () { openUnlockPasswordModal(); };
+    var lkBtn = document.getElementById('rkMigLockBtn'); if (lkBtn) lkBtn.onclick = lockConfigNow;
+    var svBtn = document.getElementById('rkMigSaveConfigBtn'); if (svBtn) svBtn.onclick = function () { openSavePasswordModal(false); };
+    var svMainBtn = document.getElementById('rkMigSaveConfigMainBtn'); if (svMainBtn) svMainBtn.onclick = function () { openSavePasswordModal(false); };
+    var chPwdBtn = document.getElementById('rkMigChangePwdBtn'); if (chPwdBtn) chPwdBtn.onclick = function () { openSavePasswordModal(true); };
+
+    Array.prototype.forEach.call(root.querySelectorAll('[data-mig-eye]'), function (btn) {
+      btn.onclick = function () {
+        if (isLocked) { openUnlockPasswordModal(); return; }
+        var k = btn.getAttribute('data-mig-eye');
+        migUI['_show_' + k] = !migUI['_show_' + k];
+        renderDbMigrationPage();
+      };
+    });
 
     async function runProbe(side) {
+      if (isLocked) { openUnlockPasswordModal(); return; }
       migUI.runningProbe = side;
       renderDbMigrationPage();
       try {
@@ -28973,103 +29622,88 @@ function renderIncentiveFormulaPage(){
     }
     var pSrc = document.getElementById('rkMigProbeSrc'); if (pSrc) pSrc.onclick = function () { runProbe('source'); };
     var pTgt = document.getElementById('rkMigProbeTgt'); if (pTgt) pTgt.onclick = function () { runProbe('target'); };
+
+    function ensureUnlockedVaultForExport(actionFn) {
+      if (isLocked) {
+        openUnlockPasswordModal(function (pwd) { actionFn(pwd); });
+        return;
+      }
+      if (!migUI.vaultPassword) {
+        openSavePasswordModal(false, function (_vault, pwd) { actionFn(pwd); });
+        return;
+      }
+      actionFn(migUI.vaultPassword);
+    }
+
+    var openColabBtn = document.getElementById('rkMigOpenColabBtn');
+    if (openColabBtn) {
+      openColabBtn.onclick = function (ev) {
+        var activeVault = migReadVault();
+        if (isLocked || !migUI.vaultPassword || !activeVault) {
+          ev.preventDefault();
+          ensureUnlockedVaultForExport(async function (pwd) {
+            var v = migReadVault();
+            if (!v) {
+              var actor = (window.S && S.user && (S.user.nama || S.user.nik)) || 'SUPERADMIN';
+              v = await window.rhEncryptMigrationVault(migCurrentConfigPayload(srcRef, srcUrl), pwd, { updatedBy: actor });
+            }
+            var tok = window.rhEncodeVaultToken(v);
+            await migCopyTextSafe(tok);
+            migAppendLog('Siapkan Google Colab', 'OK', 'Token konfigurasi terenkripsi disalin');
+            rkToast('Konfigurasi siap! Klik "Buka Google Colab (Siap Pakai)" lagi untuk membuka notebook.');
+            renderDbMigrationPage();
+          });
+          return;
+        }
+        try {
+          var token = window.rhEncodeVaultToken(activeVault);
+          migCopyTextSafe(token);
+          migAppendLog('Buka Google Colab', 'OK', 'Notebook Colab dibuka & token terenkripsi disalin');
+          rkToast('Google Colab dibuka — tempel token dari clipboard & masukkan password konfigurasi Anda.');
+        } catch (err) {
+          ev.preventDefault();
+          rkToast((err && err.message) || 'Gagal menyiapkan token Colab.');
+        }
+      };
+    }
+
+    var dlColabBtn = document.getElementById('rkMigDownloadColabBtn');
+    if (dlColabBtn) {
+      dlColabBtn.onclick = function () {
+        ensureUnlockedVaultForExport(async function (pwd) {
+          try {
+            var actor = (window.S && S.user && (S.user.nama || S.user.nik)) || 'SUPERADMIN';
+            var freshVault = await window.rhEncryptMigrationVault(migCurrentConfigPayload(srcRef, srcUrl), pwd, { updatedBy: actor });
+            var nb = window.rhBuildColabMigrationNotebook({ encryptedVault: freshVault });
+            migDownloadFile('ReHolz_Full_Supabase_Migration.ipynb', nb, 'application/x-ipynb+json');
+            migAppendLog('Unduh Colab Terenkripsi', 'OK', 'ReHolz_Full_Supabase_Migration.ipynb (dilindungi password)');
+            rkToast('Notebook Colab (.ipynb) terenkripsi diunduh.');
+            renderDbMigrationPage();
+          } catch (err) {
+            rkToast((err && err.message) || 'Gagal membuat notebook Colab terenkripsi.');
+          }
+        });
+      };
+    }
+
     var gsBtn = document.getElementById('rkMigDownloadGsBtn');
-    if (gsBtn) gsBtn.onclick = function () {
-      var code = typeof window.rhBuildAppsScriptBackupCode === 'function' ? window.rhBuildAppsScriptBackupCode({ sourceUrl: srcUrl, targetUrl: migUI.targetUrl }) : '';
-      migDownloadFile('reholz_midnight_delta_backup.gs', code, 'text/plain;charset=utf-8');
-      migAppendLog('Unduh Apps Script 00:00 WIB', 'OK', 'reholz_midnight_delta_backup.gs');
-      rkToast('File Apps Script (.gs) diunduh.');
-      renderDbMigrationPage();
-    };
-    var ipBtn = document.getElementById('rkMigDownloadIpBtn');
-    if (ipBtn) ipBtn.onclick = function () {
-      var nb = typeof window.rhBuildColabMigrationNotebook === 'function' ? window.rhBuildColabMigrationNotebook({ sourceRef: srcRef, sourceUrl: srcUrl, targetRef: migUI.targetRef, targetUrl: migUI.targetUrl }) : '{}';
-      migDownloadFile('ReHolz_Full_Supabase_Migration.ipynb', nb, 'application/x-ipynb+json');
-      migAppendLog('Unduh Colab Full Restore', 'OK', 'ReHolz_Full_Supabase_Migration.ipynb');
-      rkToast('Notebook Colab (.ipynb) diunduh.');
-      renderDbMigrationPage();
-    };
-    var jsonBtn = document.getElementById('rkMigDownloadJsonBtn');
-    if (jsonBtn) jsonBtn.onclick = async function () {
-      var stamp = new Date(Date.now() + 7 * 3600000).toISOString().replace(/[:T]/g, '-').slice(0, 16) + '_WIB';
-      if (!String(migUI.sourceServiceKey || '').trim()) {
-        var manifest = {
-          exportedAt: new Date().toISOString(),
-          mode: 'project_manifest',
-          source: { projectRef: srcRef, url: srcUrl },
-          target: { projectRef: migUI.targetRef || '', url: migUI.targetUrl || '' },
-          storageBuckets: ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments'],
-          edgeFunctions: ['api', 'photo-retention-worker']
-        };
-        var mfName = 'reholz_project_manifest_' + srcRef + '_' + stamp + '.json';
-        migDownloadFile(mfName, JSON.stringify(manifest, null, 2), 'application/json;charset=utf-8');
-        migAppendLog('Unduh Manifest Proyek', 'OK', mfName);
-        rkToast('Manifest JSON diunduh. Isi Service Role Key Sumber untuk backup seluruh isi tabel.');
-        renderDbMigrationPage();
-        return;
-      }
-      migUI.exportingJson = true;
-      renderDbMigrationPage();
-      try {
-        var resp = await fetch('/api/migration/backup-json', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: srcUrl, serviceRoleKey: migUI.sourceServiceKey })
+    if (gsBtn) {
+      gsBtn.onclick = function () {
+        ensureUnlockedVaultForExport(async function (pwd) {
+          try {
+            var gsVault = await window.rhEncryptGsVault(migCurrentConfigPayload(srcRef, srcUrl), pwd);
+            var code = window.rhBuildAppsScriptBackupCode({ encryptedGsVault: gsVault });
+            migDownloadFile('reholz_midnight_delta_backup.gs', code, 'text/plain;charset=utf-8');
+            migAppendLog('Unduh Apps Script Terenkripsi', 'OK', 'reholz_midnight_delta_backup.gs (dilindungi password)');
+            rkToast('File Apps Script (.gs) terenkripsi diunduh.');
+            renderDbMigrationPage();
+          } catch (err) {
+            rkToast((err && err.message) || 'Gagal membuat file Apps Script terenkripsi.');
+          }
         });
-        var data = await resp.json();
-        if (!resp.ok || !data || !data.ok) {
-          throw new Error((data && data.error) || 'Gagal mengunduh snapshot database.');
-        }
-        var fname = 'reholz_db_snapshot_' + srcRef + '_' + stamp + '.json';
-        migDownloadFile(fname, JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
-        migAppendLog('Backup JSON Snapshot', 'OK', data.tableCount + ' tabel, ' + data.rowTotal + ' baris -> ' + fname);
-        rkToast('Backup JSON selesai (' + data.tableCount + ' tabel, ' + data.rowTotal + ' baris).');
-      } catch (err) {
-        var msg = (err && err.message) || 'Gagal menjalankan backup JSON.';
-        migAppendLog('Backup JSON Snapshot', 'GAGAL', msg);
-        rkToast(msg);
-      } finally {
-        migUI.exportingJson = false;
-        renderDbMigrationPage();
-      }
-    };
-    var allowNonEmptyEl = document.getElementById('rkMigAllowNonEmpty');
-    if (allowNonEmptyEl) allowNonEmptyEl.onchange = function () { migUI.allowNonEmptyTarget = !!allowNonEmptyEl.checked; };
-    var syncBtn = document.getElementById('rkMigSyncTargetBtn');
-    if (syncBtn) syncBtn.onclick = async function () {
-      if (!String(migUI.sourceServiceKey || '').trim() || !String(migUI.targetUrl || '').trim() || !String(migUI.targetServiceKey || '').trim()) {
-        rkToast('Isi Service Role Key Sumber, URL Target, dan Service Role Key Target terlebih dahulu.');
-        return;
-      }
-      migUI.syncingTarget = true;
-      renderDbMigrationPage();
-      try {
-        var resp = await fetch('/api/migration/sync-to-target', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sourceUrl: srcUrl,
-            sourceServiceKey: migUI.sourceServiceKey,
-            targetUrl: migUI.targetUrl,
-            targetServiceKey: migUI.targetServiceKey,
-            allowNonEmptyTarget: !!migUI.allowNonEmptyTarget
-          })
-        });
-        var data = await resp.json();
-        if (!resp.ok || !data || (!data.ok && !data.schemaMissingOnTarget)) {
-          throw new Error((data && data.error) || 'Gagal menyinkronkan Data & Storage ke Target.');
-        }
-        migAppendLog('Restore Data & Storage', data.schemaMissingOnTarget ? 'INFO' : 'OK', data.summary || 'Selesai.');
-        rkToast(data.summary || 'Sync selesai.');
-      } catch (err) {
-        var msg = (err && err.message) || 'Gagal menyinkronkan ke Target.';
-        migAppendLog('Restore Data & Storage', 'GAGAL', msg);
-        rkToast(msg);
-      } finally {
-        migUI.syncingTarget = false;
-        renderDbMigrationPage();
-      }
-    };
+      };
+    }
+
     var clrBtn = document.getElementById('rkMigClearLogBtn');
     if (clrBtn) clrBtn.onclick = function () { try { localStorage.removeItem('rh_migration_logs_v1'); } catch (e) {} renderDbMigrationPage(); };
   }
@@ -32108,6 +32742,7 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-mig-secret-wrap input { flex: 1; }
 .rk-mig-eye { border: 1px solid #D3E1D7; background: #fff; border-radius: 8px; padding: 7px 10px; font-size: 14px; line-height: 1; cursor: pointer; }
 .rk-mig-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.rk-mig-actions a.rk-btn { text-decoration: none; }
 .rk-mig-probe { padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
 .rk-mig-probe.ok { background: #EAF6EE; color: #00553A; border: 1px solid #A8D5B9; }
 .rk-mig-probe.no { background: #FEF2F2; color: #991B1B; border: 1px solid #FECACA; }
