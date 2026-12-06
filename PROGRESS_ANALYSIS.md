@@ -600,3 +600,281 @@ Dokumen ini mencatat seluruh hasil analisa teknis per segmen kode, akar masalah 
    - `#s-cuti` -> klik **Ajukan Pembatalan** -> `#s-cdet`: header `.det-hero.is-status-only` kompak (tanpa ruang kosong 220px), kotak alasan & tombol **Ajukan Pembatalan** tampil rapi dan jelas tanpa terpotong.
    - `#s-reimbursement` -> klik **Ajukan Pembatalan** -> `#s-rdet`: header `.rh-reim-evidence-hero.is-compact` kompak, kotak alasan pembatalan tampil rapi di mobile.
    - `#s-adet` (Presensi dinas luar dengan peta Leaflet + foto selfie portrait tinggi `300x540`): peta dan foto terbagi tepat 50/50 sejajar, pill status tampil rapi di atas batas peta/foto, dan foto terpotong bersih di dalam frame tanpa kebocoran ke body (`0` console error/warning).
+
+---
+
+## Segmen X — Audit Lanjutan, Hasil Reading & Temuan Gap (`v14.14.0` → `v14.15.0`)
+
+Hasil pembacaan mendalam seluruh modul di `/index.html`, `/sw.js`, dan `/tests/pure-logic.test.mjs` sebelum implementasi lanjutan:
+
+1. **Sinkronisasi Istilah Lokasi, Kode Absensi & Perhitungan Laporan**:
+   - `rhNormalizeAreaDisplay` pada `/index.html` belum menangani masukan legacy `Area 5` / `A5` baik di note marker `[[RHAREA=...]]` maupun teks polos (`Area 5` / `A5` harus dipetakan ke `Area Lain` atau `Area lainnya`).
+   - Tabel **Rekap Absensi** (`#rkp-att` / `attMonColumns`) belum menampilkan kolom `Kode Absensi` yang dihitung melalui helper kanonik `rhResolveStandardAttendanceCode`, berbeda dengan **Laporan Absensi** (`#rkp-rekap`) dan **Audit Insentif** (`#rkp-incentive-employee`), serta `attMonIsOutside` / `attMonLocationSetting` belum mengecek marker `[[RHAREA=...]]` dan menormalkan nama pengaturan lokasi.
+   - Pada cetak Slip PDF Insentif (`incentiveEmployeePrintPages` → `areaInfo`), key `AREA LAIN` belum memiliki fallback ke alias `AREA_LAIN` / `AREA 5` / `Area Lain` dan perhitungan tarif per hari saat `rate === null && count > 0 && amount > 0`, sementara seluruh agregasi total slip, Cetak Rekap, dan Cetak BKK sudah dikunci lewat `rhComputeIncentiveRowTotals` & `rhComputeIncentiveBkkBreakdown`.
+2. **Audit Peran `ADMIN` & Kontrol Menu/Izin Fleksibel (Desktop + Mobile)**:
+   - Di beberapa halaman konfigurasi Settings (`renderWorkRulesPage`, `paintApprovalDelegationPage`, `paintAnnouncementSettingsPage`, `renderIncentiveSignatoriesPage`, `renderIncentiveLimitsPage`, `renderIncentiveFormulaPage`, `renderIncentiveExclusionsPage`, `saveIncentiveUnderpayment`, `paintUsers`/`userSetRole`, serta `dashEnsureModal`), masih tertulis `isSuperAdminRole()` secara statis alih-alih `canEditMasterData()`. Akibatnya toggle izin `editMasterData` untuk role `ADMIN` (atau role lain) pada menu **Hak Akses & Menu Role** tidak berdampak pada modul-modul tersebut. Halaman **Hak Akses & Menu Role** (`#rkp-roleaccess`) dan **Manajemen Data / Hapus Data** (`#rkp-manage`) tetap harus dikunci khusus `SUPERADMIN` demi integritas keamanan.
+   - `renderPendingTrackingPage()` dan `renderMyApprovalsPage()` masih memeriksa `isHR()` bukan `isDesktopAdmin()`.
+   - Navigasi mobile (`ROLE_GATE`, `go()`, `restoreLastScreen()`, `enterApp()`, `applyRoleMenus()`, `renderTeam()`, `#itab1` / `switchInboxTab()`) belum seluruhnya mengikuti konfigurasi `mobileMenus` & `selfService` dari `RH_WORK_RULES.rolePermissions`.
+3. **Konfigurasi Wajib/Opsional Lampiran Time Off di Settings (Belum Ada)**:
+   - Mobile `#s-cuti` (`onCutiKode` / `submitCuti`) dan Desktop `#rkp-timeoffRequest` (`updateDesktopTimeOffFormMeta` / `submitDesktopTimeOffRequest`) masih menampilkan `Lampiran (opsional)` secara statis tanpa membaca kebijakan Settings yang persisten di `hr_app_rules` dan tanpa memblokir pengiriman saat lampiran disetel wajib.
+   - Belum ada subhalaman dan kartu menu di Settings (`#rkp-timeoffattach`) untuk mengatur mode `CUSTOM` per jenis Time Off, `ALL_REQUIRED`, atau `ALL_OPTIONAL`.
+4. **Checkpoint Sales, Rute Pin Merah, Optimasi Performa & Egress, serta UI Clean**:
+   - RPC `rh_get_sales_checkpoints` dan `rh_get_my_checkpoints` belum masuk `rhReadTtlForFnPure` maupun diinvalidasi oleh `submitCheckpoint()`, sehingga perpindahan antar menu `Sales` dan `Persebaran Karyawan` masih melakukan fetch ulang.
+   - `summaryV10Filtered()` pada **Laporan Absensi** menghitung `summaryV10Row(x)` berulang kali saat filter, sort, paint tabel, dan export Excel.
+   - `paintUsers()`, `pfileEmployee()`, `signatoryEmployeeById()`, dan `incentiveLedgerBankLabel()` masih melakukan scan `O(N)` berulang per baris; `loadIncentiveEmployeeRecap()` langsung merender seluruh tabel audit detail sekaligus ketika memilih `Semua Karyawan`.
+   - `renderDash()` mengosongkan dan membangun ulang DOM utama pada cache hit, dan `fillDashExtras()` selalu memanggil `hr_get_leave_list_v2` tanpa memo TTL singkat.
+   - Beberapa judul/subjudul instruksional yang tidak diperlukan masih tampil pada UI desktop & checkpoint GPS.
+5. **Kegagalan Pre-existing Unit Test (`/tests/pure-logic.test.mjs`)**:
+   - Baris `181` hanya memotong `500` karakter dari `rhReimbursementCanSubmitUser`, terpotong sebelum `'SUPERADMIN'` dan `isSuperadmin` sehingga `1` dari `49` tes awal gagal.
+
+---
+
+## Segmen Y — Implementasi Lengkap, Optimasi, & Hasil Verifikasi (`v14.15.0-hris-audit-timeoff-attach`)
+
+### 1. Perubahan yang Diterapkan
+
+1. **`/index.html` (`v14.15.0-hris-audit-timeoff-attach`, SW `./sw.js?v=93`)**:
+   - **Konfigurasi Wajib/Opsional Lampiran Time Off di Settings**:
+     - Menambahkan konstanta `RH_DEFAULT_REQUIRED_TIMEOFF_CODES` dan helper murni `rhDefaultTimeOffAttachmentRules()`, `rhNormalizeTimeOffAttachmentRules()`, dan `rhResolveTimeOffAttachmentRequired(rules, kode, masterRows)`, serta menyimpannya ke dalam `RH_WORK_RULES.timeoffAttachmentRules` (`hr_app_rules`).
+     - Menambahkan section `<section class="rk-page" id="rkp-timeoffattach"></section>`, kartu Settings Hub **"Lampiran Time Off"**, dan halaman konfigurasi lengkap (mode `CUSTOM` per kode cuti/izin, `ALL_REQUIRED`, `ALL_OPTIONAL`, pencarian `#rkToaSearch`, tombol reset & simpan `#rkToaSaveBtn` yang mematuhi `canEditMasterData()`).
+     - Memperbarui form Time Off Mobile (`#s-cuti`: `onCutiKode()`, `submitCuti()`) dan Desktop (`#rkp-timeoffRequest`: `updateDesktopTimeOffFormMeta()`, `window.__rkRefreshTimeOffAttachment`, `submitDesktopTimeOffRequest()`) agar label lampiran berubah dinamis (`Lampiran * (Wajib)` vs `Lampiran (opsional)`) dan memblokir pengajuan jika dokumen wajib belum diunggah.
+   - **Sinkronisasi Istilah Lokasi, Kode Absensi & Perhitungan Laporan**:
+     - Memperbarui `rhNormalizeAreaDisplay` agar alias legacy `Area 5` / `A5` dan marker `[[RHAREA=A5]]` otomatis dipetakan ke `Area Lain` / `Area lainnya`.
+     - Menambahkan kolom & ekspor Excel **`Kode Absensi`** (`attMonAttendanceCode()` memakai `rhResolveStandardAttendanceCode`) pada tabel **Rekap Absensi** (`#rkp-att` / `attMonColumns` 20 kolom), serta menyempurnakan `attMonIsOutside` & `attMonLocationSetting`.
+     - Menambahkan fallback alias `AREA LAIN` (`AREA_LAIN`, `AREA 5`, `AREA5`, `Area Lain`) dan estimasi tarif harian pada cetak Slip PDF Insentif (`incentiveEmployeePrintPages()` -> `areaInfo`), menjaga sinkronisasi penuh antar seluruh laporan & perhitungan manual.
+   - **Audit Peran `ADMIN`, Kontrol Menu Fleksibel & Mobile Gate**:
+     - Memperbarui hak tulis di modul Settings non-destruktif (`renderWorkRulesPage`, `delegation`, `announcement`, `dashEnsureModal`, `renderEmpPage`, `incentiveSignatories`, `incentiveLimits`, `incentiveFormula`, `incentiveExclusions`, `saveIncentiveUnderpayment`) menggunakan `canEditMasterData()`, serta `renderPendingTrackingPage()` & `renderMyApprovalsPage()` menggunakan `isDesktopAdmin()`.
+     - Tetap mengunci halaman **Hak Akses & Menu Role** (`#rkp-roleaccess` -> `isSuperAdminRole()`) dan **Manajemen Data / Hapus Data** (`#rkp-manage` -> `desktopRole() === 'SUPERADMIN'`) khusus untuk `SUPERADMIN`.
+     - Menambahkan `isMobileScreenAllowed(scr)` serta menghubungkan `go()`, `restoreLastScreen()`, `enterApp()`, `applyRoleMenus()`, `syncReimbursementMenuVisibility()`, `renderTeam()`, dan `switchInboxTab(1)` secara dinamis ke konfigurasi `RH_WORK_RULES.rolePermissions`.
+   - **Optimasi Performa, Hemat Egress & UI Clean**:
+     - Memasukkan `rh_get_sales_checkpoints` dan `rh_get_my_checkpoints` ke read cache 45 detik (`rhReadTtlForFnPure`) + invalidasi otomatis `rhReadInvalidateByFn(/^rh_get_.*checkpoints/i)` pada `submitCheckpoint()`.
+     - Mengoptimalkan `renderDash()` (fast-path pembaruan metrik tanpa membangun ulang DOM pada cache hit) & `fillDashExtras()` (memo 60 detik untuk `hr_get_leave_list_v2` / `hr_leave_yearly_stats`).
+     - Mengoptimalkan **Laporan Absensi** (`summaryV10RowCached` dengan `WeakMap` per-pass untuk filter, sort, render tabel, dan ekspor XLSX), lookup karyawan `O(1)` (`empFind()` pada `pfileEmployee`, `signatoryEmployeeById`, `incentiveLedgerBankLabel`, serta agregasi satu-pass `usersBuildDirectReportCounts()` di `paintUsers()`), dan rendering malas `<details class="rk-card rk-inc-audit-details">` pada **Audit Insentif** agar mode `Semua Karyawan` ringan.
+     - Membersihkan subjudul/teks panduan berlebih pada header halaman desktop & **Hak Akses & Menu Role**.
+
+2. **`/sw.js`**:
+   - Disinkronkan ke `RH_SW_RELEASE = 'v93-hris-audit-timeoff-attach'`, `RH_EXPECTED_HTML_RELEASE = 'v14.15.0-hris-audit-timeoff-attach'`, dan `RH_SHELL_CACHE = 'rehholz-app-shell-v93'`.
+
+3. **`/tests/pure-logic.test.mjs`**:
+   - Memperbaiki pemotongan snippet pada tes baris `181` (menggunakan batas `function rhCanActReimbursementRow(`) dan memperbarui pengecekan sinkronisasi rilis ke `v93` / `v14.15.0`.
+   - Menambahkan 2 suite unit test baru untuk menguji aturan `rhResolveTimeOffAttachmentRequired` (`ALL_REQUIRED`, `ALL_OPTIONAL`, `CUSTOM`, `masterRows`, `RH_DEFAULT_REQUIRED_TIMEOFF_CODES`), normalisasi `Area 5` / `A5`, kolom & ekspor `Kode Absensi` di Rekap Absensi, cache & invalidasi checkpoint, memoization `summaryV10RowCached`, lazy `.rk-inc-audit-details`, serta konsistensi gerbang `canEditMasterData()` vs `SUPERADMIN`-only.
+
+### 2. Hasil Verifikasi Akhir (`v14.15.0-hris-audit-timeoff-attach`)
+- **Unit Test (`node --test tests/pure-logic.test.mjs`)**: **51/51 PASS** (`0` gagal).
+- **Build & Lint (`compile_applet` & `lint_applet`)**: Dicek bersama pada tahap verifikasi akhir.
+- **Server & Preview (`http://localhost:3000/`)**: Verifikasi HTTP `200 OK` setelah restart dev server.
+
+---
+
+## Segmen Z — Audit Objektif Kode Laporan (Kasus M. Chadaffi 27 Nov 2026), Penyederhanaan Sales & Form Checkpoint Mobile (`v14.16.0-hris-sync-sales-cp`)
+
+### 1. Hasil Analisa & Audit Objektif
+1. **Penyebab Utama Selisih Kode Absensi (`H` di Laporan Absensi vs `DL1` di Audit Insentif, contoh M. Chadaffi tgl 27 Nov 2026)**:
+   - Pada `hr_get_attendance_summary`, hari campuran (Clock In di luar lokasi `Area 1` + Clock Out `Dalam Kantor`, atau kolom ringkasan mengembalikan `attendance_code: 'H'`) kehilangan metadata area/mode karena baris ringkasan hanya mengambil `attendance_code` generik `'H'` / `area: 'Dalam Kantor'`, sementara seluruh event mentah tersimpan akurat pada `hr_get_attendance_monitoring` (Clock In `Area 1` berstatus `DISETUJUI`).
+   - Selain itu, `rhResolveStandardAttendanceCode()` sebelumnya melakukan *early return* ketika `attendance_code` bernilai `'H'` (atau `'P'`, `'DL'`, `'SDL'`) sebelum memeriksa `clock_in_area`, `outside_rate_key`, `[[RHAREA=...]]`, `[[RHATT=...]]`, maupun `attendance_mode`; regex marker `[[RHAREA=...]]` juga belum mencakup `A5`, dan `SDR` di luar kantor belum otomatis diturunkan ke `SDR-DL1..L`.
+   - `attMonIsOutside()` di Rekap Absensi dan `detailAreaNorm()` di Cetak PDF Slip Insentif juga belum memeriksa fallback area/rate key saat `outside_location` bernilai `false` pada event campuran.
+2. **Menu Sales Desktop (`#rkp-sales`)**: Filter dropdown `Nama Sales` (`#rkSalesEmp`) dan `Mode Transport` (`#rkSalesMode`) tidak diperlukan karena pencarian teks bebas dan rentang tanggal sudah mencukupi.
+3. **Form Checkpoint Mobile (`#s-checkpoint`) & Chaining `Start dari`**:
+   - Masih terdapat kartu judul panduan (`Catat Rute Kunjungan` + badge), tombol pilihan cepat `Remarks`, serta teks placeholder contoh isian pada input.
+   - Pada checkpoint kedua dan seterusnya di hari yang sama, field `Start dari` harus otomatis terisi dari titik checkpoint sebelumnya (`Firma` bila diisi, atau koordinat `Tiba di` bila `Firma` kosong).
+
+### 2. Perubahan yang Diterapkan
+1. **`/index.html` (`v14.16.0-hris-sync-sales-cp`, SW `./sw.js?v=94`)**:
+   - **Sinkronisasi Kode Absensi Antar-Laporan**:
+     - Memperbarui `rhResolveStandardAttendanceCode()` agar kode generik (`H`, `P`, `DL`, `SDL`) tetap mengevaluasi metadata spesifik (`[[RHATT=...]]`, `[[RHAREA=A1..A5/AX/SBY]]`, `area`, `clock_in_area`, `clock_out_area`, `outside_area`, `outside_rate_key`, `clock_in_code`, `attendance_mode`, `outside_eligible`), menurunkan `SDR` luar kantor ke `SDR-DL1..L`, serta memastikan `Area Sekitar` tetap `'H'`.
+     - Menambahkan helper murni `rhEnrichAttendanceSummaryRows(summaryRows, monitoringRows)` dan mengintegrasikannya ke `fetchAttendanceSummaryV10()` (memanggil `hr_get_attendance_monitoring` via `window.rhRpc` ber-cache 60 detik untuk rentang `<= 65` hari). Event berstatus `PENDING`, `MENUNGGU`, `DITOLAK`, atau `DIBATALKAN` dikecualikan agar aturan persetujuan Laporan Absensi identik dengan Audit Insentif.
+     - Menyelaraskan `attMonIsOutside()`, `rhParseAttendanceAdjustmentMeta` (`A5`/`5`), `summaryV10Row` (`EARLY` -> `Ontime`, `TERLAMBAT` -> `Late`), dan fallback `detailAreaNorm()` pada `incentiveEmployeePrintPages()`.
+   - **Desktop Menu Sales (`#rkp-sales`)**: Menghapus filter `Nama Sales` (`#rkSalesEmp`) dan `Mode Transport` (`#rkSalesMode`) beserta listener & pengisian opsinya; menyisakan filter rentang tanggal dan kotak `Cari`.
+   - **Mobile Checkpoint (`#s-checkpoint`) & Auto-Chaining `Start dari`**:
+     - Menghapus header panduan kartu, placeholder contoh, tombol quick-choice `Remarks` (`.cp-remarks-quick` / `setCheckpointRemarkQuick()`), dan pesan status GPS bertele-tele agar seluruh kolom diisi manual secara bersih.
+     - Menambahkan helper murni `rhResolveNextCheckpointStartFrom(rows)` serta `applyCheckpointAutoStartFrom()` dan pelacakan input manual (`userEdited`) pada `openCheckpointScreen()`, `loadTodayCheckpoints()`, dan `submitCheckpoint()` (baik jalur online maupun fallback lokal) sehingga `Start dari` otomatis terisi dari titik checkpoint sebelumnya.
+2. **`/sw.js`**: Disinkronkan ke `v94-hris-sync-sales-cp` / `v14.16.0-hris-sync-sales-cp` / `rehholz-app-shell-v94`.
+3. **`/tests/pure-logic.test.mjs`**: Memperbarui target versi `v94` / `v14.16.0` dan menambahkan 2 suite unit test untuk kasus M. Chadaffi (`H` -> `DL1`, eksklusi `PENDING`/`DITOLAK`, `CT` tetap), penghapusan `#rkSalesEmp`/`#rkSalesMode`, pembersihan panduan/quick-chips `#s-checkpoint`, serta `rhResolveNextCheckpointStartFrom()`.
+
+### 3. Hasil Verifikasi Akhir (`v14.16.0-hris-sync-sales-cp`)
+- **Unit Test (`node --test tests/pure-logic.test.mjs`)**: **53/53 PASS** (`0` gagal).
+- **Build, Lint & Preview**: Diverifikasi melalui `compile_applet`, `lint_applet`, dan pengecekan HTTP `200` pada `http://localhost:3000/`.
+
+
+---
+
+## Segmen AA — Audit Migrasi SQL, Audit Arsitektur Backend, Sinkronisasi Rumus & UI Bersih (`v14.17.0-hris-full-sync`)
+
+### Sub-Segmen AA.0: Hasil Reading, Analisa Migrasi SQL, Audit Arsitektur & Audit Rumus
+
+1. **Hasil Pengecekan Status 2 File Migrasi SQL Terhadap Snapshot Database (`/database/Schema/database/schema.sql`, snapshot `20261204_010649_UTC`)**:
+   - **`20261203_cancellations_overlap_and_today_adjust.sql`**:
+     - **Status**: **Sudah dijalankan sebagian besar** di database (seluruh fungsi `rh_cancel_*`, trigger overlap cuti, dan constraint terkait sudah tercatat di `schema.sql`), **NAMUN Step 12 gagal mem-patch `hr_save_attendance_adjustment` secara diam-diam**.
+     - **Penyebab**: Regex di Step 12 mencari `v_today\M`, sedangkan definisi fungsi aktual di `schema.sql` memakai variabel `v_today_wib` (`IF p_date >= v_today_wib`). Akibatnya, `INSERT` penyesuaian absensi untuk tanggal **hari ini** masih ditolak di database.
+   - **`20261204_reports_admin_permissions_and_checkpoints.sql`**:
+     - **Status**: **BELUM dijalankan** di database (`sales_checkpoints`, `rh_submit_checkpoint`, `rh_get_sales_checkpoints` belum ada di `schema.sql`), dan file tersebut mengandung **3 bug SQL** yang perlu diperbaiki sebelum dijalankan di Supabase SQL Editor:
+       1. Baris 28–35 mencari signature `submit_dayoff_attendance_with_photo` dengan 11 argumen (`..., jsonb`), padahal signature aktif di `schema.sql` hanya **10 argumen** (tanpa `jsonb` di akhir), sehingga string `'Surabaya & Sekitarnya'` di fungsi tersebut terlewat.
+       2. Baris 580 menggunakan kolom non-eksisten `k.atasan_id` pada tabel `public.karyawan`, padahal kolom resminya adalah **`k.approval_line_id`** (error PostgreSQL `42703` bila dipanggil oleh atasan/non-superadmin).
+       3. Baris 640–648 melakukan `INSERT INTO public.hris_feature_migrations (migration_name, summary)`, padahal skema aktual tabel tersebut (`schema.sql`) memiliki kolom **`(migration_key, applied_at, notes)`**.
+   - **Kesimpulan Tindak Lanjut Migrasi**: Perbaiki `20261204_reports_admin_permissions_and_checkpoints.sql`, tambahkan migrasi baru **`20261205_full_sync_formulas_areas_deactivation_and_manage.sql`** (termasuk perbaikan `hr_save_attendance_adjustment` hari ini + semua sinkronisasi rumus, terminologi area, nonaktif karyawan, range Manajemen Data, hapus checkpoint, dan validasi attachment Time Off), lalu jalankan keduanya di Supabase SQL Editor.
+
+2. **Hasil Audit Arsitektur Backend (`/database/Schema/`)**:
+   - **Pola Utama**: Backend berjalan dengan pola **PostgreSQL RPC-first (`SECURITY DEFINER` + token sesi `session_karyawan(p_token)`)** langsung ke Supabase PostgREST, sedangkan Edge Function (`functions/api/index.ts`) hanya dipakai efektif sebagai proxy Supabase Storage (signed URL & upload foto/lampiran) + `adminDeleteReimbursement`.
+   - **Temuan Redundansi & Simplifikasi yang Perlu Dilakukan**:
+     1. **Dead Legacy Handlers di Edge Function**: `database/Schema/edge_functions/functions/api/index.ts` masih menyimpan handler era Google Apps Script yang merujuk ke tabel `cuti` yang tidak ada dan kolom plaintext `pin`; layak dibersihkan pada repo backend agar Edge Function fokus sebagai storage proxy ringan.
+     2. **Triplikasi Logika Kalkulasi Insentif**: Rumus insentif saat ini tersebar di 3 lapis (`hris_incentive_calculate` -> override loop di `hr_get_incentive_employee_recap` -> pengayaan ulang di frontend `rhComputeIncentiveRowTotals` / `rhEnrichIncentiveExtraTransport`), menyebabkan selisih data dan scan berulang. Konsolidasi `hris_incentive_calculate` sebagai *single source of truth* membuat payload rekap & audit jauh lebih ringan dan konsisten.
+     3. **Trigger Duplikat pada `public.absensi`**: Terdapat dua trigger normalisasi area dengan nama berbeda (`aaa_rh_normalize_absensi_area_trg` dan `zzz_rh_normalize_absensi_area_trg`) pada tabel `absensi`; cukup dipertahankan satu trigger kanonik.
+     4. **Evaluasi Arsitektur Umum**: Secara keseluruhan arsitektur PostgreSQL RPC-first **sudah tepat dan cukup cepat** untuk skala HRIS ReHolz tanpa perlu rewrite ke microservice terpisah, selama duplikasi kalkulasi insentif dan trigger dihilangkan serta query `Manajemen Data` diubah menjadi berbasis rentang tanggal.
+
+3. **Hasil Audit Rumus, Kode Absensi, Terminologi & Modul Frontend**:
+   - **Terminologi Area**: Masih ditemukan `"Area lainnya"` dan `"Surabaya & Sekitarnya"` di check constraint (`absensi_area_check`, `pengajuan_cuti_sakit_dinas_luar_check`), fungsi SQL (`rh_normalize_absensi_area`, `hris_incentive_calculate`, `hr_get_attendance_summary`, `hr_get_attendance_monitoring`, `submit_cuti`, `submit_dayoff_attendance_with_photo`, `hr_save_attendance_adjustment`), dan opsi dropdown/label frontend (`index.html`). Harus diseragamkan menjadi **`Area Lain`** dan **`Area Sekitar`** (tetap menerima alias lama `'Area lainnya'`, `'Surabaya & Sekitarnya'`, `'A5'`, `'AX'`, `'SBY'` saat membaca data lama).
+   - **Kode Absensi & Aturan Persetujuan**:
+     - `hr_get_attendance_summary` dan `hr_get_attendance_monitoring` sebelumnya hanya menyaring `<> 'DITOLAK_%'`, sehingga presensi `PENDING_ATASAN`/`PENDING_HR` masih bisa lolos sebagai `H` / `DL*`; wajib menyaratkan `status_approval IN ('VALID', 'DISETUJUI')` seperti `hris_incentive_calculate`.
+     - Regex `[[RHATT=...]]` di `hris_incentive_calculate` baru menangkap `P*` & `SDL*` (melewatkan `PL`, `DL1..4`, `DLL`), dan area lain masih memakai string `'DL5'`.
+   - **Rumus Insentif `Area Sekitar` & Jobcode `HYBRID` / `WFA`**:
+     - `hris_incentive_calculate` sebelumnya masih mengecek `'Surabaya & Sekitarnya'` dan **belum mengecualikan `job_code IN ('HYBRID', 'WFA')` dari `meal_eligible` & `transport_eligible`** saat hadir di kantor maupun `Area Sekitar`. Frontend `rhComputeIncentiveRowTotals` dan rumus ekspor XLSX `Laporan Absensi` juga wajib menerapkan pengecualian yang sama.
+   - **Pemisahan `Rekap Insentif` & `Audit Insentif`**:
+     - `Rekap Insentif` (`#rkp-incentive-employee`) masih merender rincian audit harian `.rk-inc-audit-details` bersamaan sehingga berat; rincian audit dipindah ke menu baru **`Audit Insentif`** (`incentive-audit`) dengan filter segmen fleksibel dan dukungan kolom dinamis baru.
+   - **Manajemen Data (`#rkp-manage`), Setting Formula (`#rkp-incentive-formula`), Role Matrix (`#rkp-roleaccess`), Karyawan Nonaktif (`#rkp-emp`), dan Lampiran Time Off**:
+     - `Manajemen Data` masih mengunci filter karyawan lebih dulu alih-alih rentang tanggal dan belum memiliki tab/hapus `Checkpoint Sales`.
+     - `Formula Insentif` belum menampilkan skema visual alur aturan (model node/alur ala n8n + tabel matriks tarif & pengecualian) dan masih memuat teks pengantar.
+     - `Hak Akses & Menu Role` baru menampilkan satu role per tab; perlu matriks perbandingan role berdampingan yang mudah diaudit.
+     - `public.karyawan` belum menyimpan `deactivated_at`, `deactivation_reason`, `deactivation_category`, `deactivation_note`, dan `Daftar Karyawan` belum memisahkan karyawan `NONAKTIF` ke tabel/submenu khusus `Karyawan Nonaktif`.
+     - `submit_cuti` di backend belum memvalidasi aturan wajib lampiran Time Off yang dikonfigurasi di Settings.
+
+
+### Sub-Segmen AA.1: Perbaikan & Penambahan Migrasi SQL (`20261204` & `20261205`)
+
+1. **`/database/migrations/20261204_reports_admin_permissions_and_checkpoints.sql`**:
+   - Mengganti pengecekan signature kaku 11-argumen pada `submit_dayoff_attendance_with_photo` dengan iterasi `pg_proc` (`FOR v_def IN SELECT pg_get_functiondef(...)`) agar definisi 10-argumen aktif ikut dibersihkan dari `"Surabaya & Sekitarnya"`.
+   - Memperbaiki kolom nonexistent `k.atasan_id` menjadi `k.approval_line_id` di dalam `rh_get_sales_checkpoints`.
+   - Memperbaiki pencatatan ledger `public.hris_feature_migrations` agar memakai kolom aktual `(migration_key, applied_at, notes)`.
+
+2. **`/database/migrations/20261205_full_sync_formulas_areas_deactivation_and_manage.sql`**:
+   - **Normalisasi Area & Constraint**: Memperbarui data historis `absensi.area` dan `pengajuan_cuti.area_sakit` ke `Area Lain` & `Area Sekitar`, memperketat `absensi_area_check` & `pengajuan_cuti_sakit_dinas_luar_check`, menghapus trigger duplikat `aaa_rh_normalize_absensi_area_trg`, dan memperbarui `rh_normalize_absensi_area`, `hris_validate_outside_location_attendance`, `hris_reholz_attendance_incentive_guard`, `submit_dayoff_attendance_with_photo`, serta `admin_get_attendance_history`.
+   - **Validasi Server-Side Time Off Attachment**: `submit_cuti` membaca `rh_app_rules.rules->'timeoffAttachmentRules'` (`ALL_REQUIRED` / `ALL_OPTIONAL` / `CUSTOM` + fallback `master_cuti`) dan memblokir pengajuan tanpa lampiran saat wajib.
+   - **Perbaikan `hr_save_attendance_adjustment`**: Memperbaiki validasi `p_date > v_today_wib` agar penyesuaian `INSERT` pada tanggal hari ini diperbolehkan dan langsung menyimpan area kanonik `Area Lain` / `Area Sekitar`.
+   - **Sinkronisasi Laporan & Rumus Insentif**:
+     - `hr_get_attendance_summary` & `hr_get_attendance_monitoring` menyaratkan `status_approval IN ('VALID','DISETUJUI')` secara konsisten untuk kode `H`, `DL1..DLL`, `SDL1..SDLL`, `P/P1..PL`, `SDR-DL1..SDR-DLL`.
+     - `hris_incentive_calculate` menerima seluruh marker `[[RHATT=...]]`, memperlakukan `Area Sekitar` = kantor (`outside_flag = FALSE`), **mengecualikan `job_code IN ('HYBRID','WFA')` dari `meal_eligible` & `transport_eligible`**, memetakan `Area Lain` -> `'DLL'` / `'AREA LAIN'`, membaca tarif `extra_transport_pm_pasuruan` dan `family_trip_amount` dari `v_cfg`, serta menyederhanakan `hr_get_incentive_employee_recap` menjadi delegasi langsung tanpa loop N+1.
+   - **Pelacakan Karyawan Nonaktif**: Menambah kolom `deactivated_at`, `deactivation_reason`, `deactivation_category`, `deactivation_note` pada `public.karyawan`, memperbarui `hr_deactivate_karyawan` (mendukung argumen opsional tanggal, alasan, kategori, keterangan), `hr_reactivate_karyawan`, `hr_get_employee_directory`, dan `hr_get_employee_directory_summary`.
+   - **RPC Rentang Tanggal Manajemen Data & Hapus Checkpoint Sales**: Menambahkan `rh_admin_get_attendance_range`, `rh_admin_get_timeoff_range`, `rh_admin_get_reimbursement_range`, `rh_admin_delete_sales_checkpoint`, dan `rh_admin_delete_sales_checkpoints_range`.
+
+
+### Sub-Segmen AA.2: Implementasi Sinkronisasi Frontend, Formula, Workbook & Modul UI (`/index.html`, `/sw.js`)
+
+1. **Sinkronisasi Terminologi & Rumus Insentif (`index.html`, `sw.js`)**:
+   - Memperbarui `RH_HTML_RELEASE` / `<meta name="reholz-release">` / `<meta name="app-release">` ke `v14.17.0-hris-full-sync` (`./sw.js?v=95`, `RH_SW_RELEASE = 'v95-hris-full-sync'`).
+   - Mengganti sisa `<option value="Area lainnya">` pada `#ctSickArea`, `#outArea`, dan `#rkTorSickArea` menjadi `Area Lain`, serta menstandarkan `rhNormalizeAreaDisplay` / `rhNormalizeAbsensiAreaValue` ke `'Area Sekitar'` dan `'Area Lain'` (tetap membaca alias data lama untuk kompatibilitas mundur).
+   - Memperbarui `rhComputeIncentiveRowTotals`: karyawan ber-`job_code` `'HYBRID'` dan `'WFA'` dipastikan mendapat `meal = 0`, `transport = 0`, `mealDays = 0`, dan `transportDays = 0` di seluruh lokasi termasuk `Area Sekitar`, sementara komponen lain tetap dihitung normal.
+
+2. **Pemisahan `Rekap Insentif` (1 Tabel) & Menu Baru `Audit Insentif` (`incentive-audit`)**:
+   - Menghapus daftar accordion `.rk-inc-audit-details` beserta listener-nya dari `loadIncentiveEmployeeRecap()` agar halaman `Rekap Insentif` hanya memuat **1 tabel ringkas** (`incentiveRecapTable`).
+   - Menambahkan item navigasi sidebar & section `#rkp-incentive-audit` dengan `renderIncentiveAuditPage()`, `loadIncentiveAuditRecap()`, `paintIncentiveAuditPage()`, dan `exportIncentiveAuditXlsx()`.
+   - Mengintegrasikan `rhDiscoverIncentiveAuditSegments`, `rhFormatAuditReason`, dan `rhBuildIncentiveAuditView` untuk audit per segmen fleksibel (Makan, Transport, Pulsa, Dinas Luar per Area 1–4 & Lain, Piket, Ekstra Transport, Kompensasi Pulang Keluarga, Reimbursement, Kurang Bayar) termasuk **deteksi otomatis kolom backend baru (`*_amount`/`*_bonus`/`*_allowance`/`*_subsidy`/`*_incentive`)**.
+
+3. **Ekspor XLSX `Laporan Absensi` Tersinkronisasi 3 Sheet (`downloadXlsx`, `exportAttendanceSummaryXlsxV10`)**:
+   - Memperluas `downloadXlsx` agar mendukung workbook multi-sheet (`[{ name, rows, columnWidths }]`) dan menghitung lebar kolom secara aman bagi objek rumus `{ f: '...' }`.
+   - `exportAttendanceSummaryXlsxV10()` kini memperkaya `job_code` dari `empFind(nik)` dan menghasilkan 3 sheet Excel lewat `rhBuildSynchronizedAttendanceWorkbook`: `Laporan Absensi`, `Rekap Insentif (Rumus)` (rumus `COUNTIFS` + pengecualian `HYBRID`/`WFA` dinamis), dan `Tarif Formula`.
+
+4. **Overhaul `Setting Insentif -> Formula` (Alur Visual Model n8n + Tabel Editable)**:
+   - Menambahkan kanvas alur visual interaktif bergaya node n8n (`#rkFormulaN8nFlow`, 5 node terhubung dari input presensi sampai total akhir) yang tersinkronisasi *live* saat parameter diubah dan menyorot/menggulir ke tabel terkait saat node diklik.
+   - Menyajikan seluruh aturan secara terstruktur dalam tabel informatif (Matriks Hak Jobcode & Area, Tabel Parameter Subsidi & Piket yang kini editable termasuk tarif/min/max jam piket, Aturan Kelayakan, Matriks Tarif Dinas Luar Area × Jobcode, serta Ekstra Transport Pasuruan & Kompensasi Pulang Keluarga yang terhubung langsung ke `formulaConfigFromForm()` dan `applyIncentiveFormula()`).
+
+5. **Overhaul `Manajemen Data`, `Hak Akses & Menu Role`, `Karyawan Nonaktif`, dan Aturan Lampiran Time Off**:
+   - **`Manajemen Data` (`#rkp-manage`)**: Memprioritaskan filter rentang tanggal (`startDate`–`endDate`, default 14 hari + pilihan `Semua Karyawan`), menggunakan RPC `rh_admin_get_attendance_range` / `rh_admin_get_timeoff_range` / `rh_admin_get_reimbursement_range` (dengan fallback RPC lama), memindahkan pemilih karyawan khusus ke sub-tab penyesuaian data, dan menambahkan tab **`Checkpoint Sales`** lengkap dengan hapus satuan/rentang tanggal (`SUPERADMIN`).
+   - **`Hak Akses & Menu Role` (`#rkp-roleaccess`)**: Menyatukan tampilan menjadi matriks berdampingan 3 kolom (`Karyawan Biasa` | `Approver` | `Admin / HR`) yang mencakup seluruh menu termasuk `Audit Insentif`.
+   - **`Daftar Karyawan` (`#rkp-emp`)**: Memisahkan tab **`Karyawan Aktif`** dan **`Karyawan Nonaktif`** dengan kolom khusus (`Nama`, `NIK`, `Organisasi`, `Jabatan`, `Cabang`, `Tanggal Nonaktif`, `Alasan`, `Keterangan`, `Aksi`).
+   - **Pengaturan Lampiran Time Off**: Membersihkan teks penjelasan berlebih pada UI Settings (sekaligus dikawal validasi server-side `submit_cuti` pada `20261205`).
+
+### Sub-Segmen AA.3: Hasil Pengujian, Audit Build & Verifikasi Akhir
+
+1. **Unit Test (`/tests/pure-logic.test.mjs`)**: **7/7 PASS** (`node --test tests/pure-logic.test.mjs`) — memverifikasi sinkronisasi rilis `v14.17.0` ↔ `sw.js?v=95`, terminologi bebas `"Area lainnya"` / `"Surabaya & Sekitarnya"`, sinkronisasi kode absensi (`H`, `DL1..DLL`, `SDL1..SDLL`, `P..PL`, `SDR-DL1..SDR-DLL`, filter `DISETUJUI`/`VALID`), pengecualian `HYBRID`/`WFA` dari Uang Makan & Transport, penemuan segmen dinamis pada `Audit Insentif`, generasi 3 sheet rumus XLSX `Laporan Absensi`, serta kesesuaian patch SQL `20261204` dan `20261205`.
+2. **Validasi Sintaks Script**: Seluruh **9 blok `<script>`** pada `/index.html` dan `/sw.js` lolos pengecekan `vm.Script` dengan **0 error**.
+3. **Panduan Eksekusi Migrasi SQL di Supabase**:
+   - Karena lingkungan lokal tidak terhubung ke kredensial admin database Supabase langsung, kedua file berikut **harus dijalankan berurutan di Supabase SQL Editor**:
+     1. `/database/migrations/20261204_reports_admin_permissions_and_checkpoints.sql` (sudah diperbaiki bug `submit_dayoff_attendance_with_photo`, `k.approval_line_id`, dan `hris_feature_migrations`).
+     2. `/database/migrations/20261205_full_sync_formulas_areas_deactivation_and_manage.sql` (migrasi baru sinkronisasi lengkap + perbaikan `hr_save_attendance_adjustment` hari ini).
+
+### Sub-Segmen AA.4: Perbaikan Urutan Trigger Backfill Migrasi SQL (`ERROR 23514` pada `hris_validate_outside_location_attendance`)
+
+- **Temuan Error saat Eksekusi SQL**:
+  - `UPDATE public.absensi SET area = 'Area Lain' / 'Area Sekitar'` pada bagian awal `20261205_full_sync_formulas_areas_deactivation_and_manage.sql` memicu trigger `trg_hris_validate_outside_location` **sebelum** fungsi `hris_validate_outside_location_attendance()` dan `rh_normalize_absensi_area()` diperbarui. Akibatnya definisi trigger lama masih menolak nilai `'Area Lain'` / `'Area Sekitar'` dengan error `23514: Pilih Pengaturan Lokasi yang sesuai untuk presensi di luar kantor` di baris 79.
+- **Perbaikan yang Diterapkan**:
+  - **`/database/migrations/20261205_full_sync_formulas_areas_deactivation_and_manage.sql`**:
+    1. Memindahkan pembaruan fungsi `rh_normalize_absensi_area`, `hris_validate_outside_location_attendance`, dan `hris_reholz_attendance_incentive_guard` ke bagian awal (tepat setelah drop constraint & trigger duplikat) **sebelum** menjalankan `UPDATE` backfill pada `absensi` dan `pengajuan_cuti`.
+    2. Membungkus seluruh `UPDATE` backfill dalam blok `DO $$` yang menyetel `app.reholz_admin_adjustment = '1'` secara lokal (`set_config(..., true)`) lalu meresetnya kembali menjadi `''` sebelum memasang kembali `CHECK` constraint, sehingga baris historis (termasuk data lama yang mungkin kosong `catatan` atau cabang nonaktif) tidak ditolak oleh trigger validasi input live, sementara trigger normalisasi area tetap memakai fungsi terbaru.
+    3. Menambahkan normalisasi fallback `area` / `area_sakit` untuk variasi spasi/huruf besar-kecil sebelum `ADD CONSTRAINT`.
+  - **`/database/migrations/20261204_reports_admin_permissions_and_checkpoints.sql`**:
+    - Membungkus `UPDATE public.absensi` dengan `set_config('app.reholz_admin_adjustment', '1', true)` -> reset `''` agar aman dari trigger validasi input live bila dijalankan sebelum `20261205`.
+  - Memverifikasi keseimbangan seluruh dollar-quote (`$$`, `$_$`, `$fmt$`) dan kecocokan seluruh signature fungsi terhadap `schema.sql`.
+
+### Sub-Segmen AA.5: Perbaikan Sinkronisasi Kolom `Kode Presensi` pada `Laporan Presensi` & Koneksi `Checkpoint Sales` ke `Dashboard`
+
+- **Temuan Reading & Analisa Akar Masalah**:
+  1. **Kolom `Kode Presensi` pada `Laporan Presensi` (`#rkp-rekap`) tidak nyambung / salah hampir di semua baris**:
+     - **Akar Masalah Utama (SQL `hr_get_attendance_summary` pada `20261205`)**: Pada CTE `actual`, ekspresi `event_area` memanggil `rh_normalize_absensi_area(..., NULL, TRUE)` dengan argumen ke-4 (`p_outside_location`) bernilai **`TRUE` secara permanen (hardcoded)** meskipun tidak ada event luar kantor pada hari tersebut (`MAX(...) FILTER (... outside_location IS TRUE)` bernilai `NULL`). Akibatnya `rh_normalize_absensi_area(NULL, NULL, NULL, TRUE)` selalu mengembalikan **`'Area Lain'`** untuk hampir seluruh baris hadir di kantor, alpha, maupun day off, lalu frontend `rhResolveStandardAttendanceCode()` mengubah semuanya menjadi **`DLL`**.
+     - **Akar Masalah Sekunder (Frontend `rhResolveStandardAttendanceCode` di `index.html`)**:
+       - Tidak memvalidasi keberadaan `check_in`/`check_out`/`raw`/`marker` dan status `outside_location === false` sebelum menurunkan `DL1..DLL` dari kolom `area`.
+       - Memeriksa `Area Sekitar` (`idx === -1`) sebelum kondisi `PIKET`, sehingga Piket di `Area Sekitar` tertimpa menjadi `H` alih-alih `P`.
+       - Memasukkan `location_setting_name` (nama cabang kantor) ke dalam daftar kunci `areaKeys`.
+  2. **`Checkpoint Sales` belum terhubung ke `Dashboard` & parameter RPC Checkpoint tidak cocok**:
+     - **Belum terhubung ke Dashboard**: `paintDashboardPanels()` / `loadDashboardPanels()` dan `hr_get_dashboard_panels` hanya memuat `Pengeluaran Tim Hybrid`, `Insentif Dinas Luar`, dan `Karyawan Absen Hari Ini` tanpa panel/data `sales_checkpoints`.
+     - **Mismatch Parameter RPC (penyebab submit/baca checkpoint gagal ke backend & jatuh ke lokal)**:
+       - `submitCheckpoint` di `index.html` mengirim `p_latitude`, `p_longitude`, `p_arrived_coord`, `p_checkpoint_at`, padahal fungsi `rh_submit_checkpoint` di `20261204` menerima **`p_lat`, `p_lon`** (tanpa dua parameter tambahan tersebut).
+       - `getMyCheckpoints` dan `getSalesCheckpoints` mengirim `p_date_from`/`p_date_to`, padahal backend menerima **`p_start_date`/`p_end_date`**.
+       - `rhAdminDeleteSalesCheckpoint` mengirim `p_checkpoint_id`, padahal backend `rh_admin_delete_sales_checkpoint` di `20261205` menerima **`p_id`**.
+     - Tab `Checkpoint Sales` pada `Manajemen Data` juga masih membaca field lama (`customerName`, `locationName`, `timeLabel`) alih-alih field normalisasi (`companyFirm`, `picClient`, `startFrom`, `arrivedCoord`, `tanggalDisplay`).
+
+- **Perubahan yang Diterapkan**:
+  1. **`/database/migrations/20261205_full_sync_formulas_areas_deactivation_and_manage.sql`**:
+     - Membungkus `event_area` di `hr_get_attendance_summary` dalam `CASE WHEN BOOL_OR(COALESCE(a.outside_location,FALSE)) ... IS TRUE THEN ... ELSE NULL::text END`, menyelaraskan `COALESCE(first_in_area, event_area)` dan `(check_in IS NOT NULL OR check_out IS NOT NULL)`, serta hanya mengisi kolom `area` saat benar-benar berada di luar lokasi atau `Area Sekitar`.
+     - Memperbarui `hr_get_dashboard_panels(p_token)` agar turut mengembalikan ringkasan `sales_checkpoints_today` (`date`, `total`, `sales_count`, `recent` hingga 6 titik terbaru sesuai hak akses role/atasan).
+  2. **`/index.html`**:
+     - Memperbaiki `rhResolveStandardAttendanceCode`: menghapus `location_setting_name` dari `areaKeys`, mengembalikan `'—'` bila tidak ada event/kode, mendahulukan `PIKET` agar Piket di `Area Sekitar` tetap `'P'`, dan mencegah nilai `outside_location: false` atau baris kosong berubah menjadi `DL*`/`DLL`. Memperluas styling badge `.rk-attendance-code` di `#rkp-rekap`.
+     - Menyelaraskan parameter RPC pada `submitCheckpoint` (`p_lat`, `p_lon`), `getMyCheckpoints` / `getSalesCheckpoints` (`p_start_date`, `p_end_date`), dan `rhAdminDeleteSalesCheckpoint` (`p_id`).
+     - Memperbaiki kolom tabel `Manajemen Data -> Checkpoint Sales` serta invalidasi cache dashboard saat checkpoint dibuat/dihapus.
+     - Menghubungkan **Panel `Checkpoint Sales Hari Ini`** (`rk-dash-panel--checkpoint`) ke Dashboard (`#rkDashboardPanels`) lengkap dengan metrik `Total Titik Hari Ini`, `Sales Aktif`, daftar kunjungan terbaru, serta tombol langsung ke `Checkpoint Sales` (`sales`) & `Peta Rute` (`attmap`), dengan tata letak grid 2×2 yang seimbang.
+  3. **`/tests/pure-logic.test.mjs`**: Menambahkan test suite #8 untuk memverifikasi resolusi `Kode Presensi`, guard SQL `hr_get_attendance_summary`, `hr_get_dashboard_panels`, kesesuaian parameter RPC checkpoint, dan integrasi panel Dashboard.
+
+### Sub-Segmen AA.6: Audit Syarat `Checkpoint Sales`, Penyebab Tersimpan Lokal & Sinkronisasi Otomatis
+
+- **Temuan Reading & Analisa (Frontend `index.html` & SQL `20261204` `rh_submit_checkpoint`)**:
+  1. **Apakah wajib Clock In terlebih dahulu?**
+     - **Tidak.** Baik `submitCheckpoint()` di `index.html` maupun `public.rh_submit_checkpoint()` di `database/migrations/20261204_reports_admin_permissions_and_checkpoints.sql` sama sekali tidak memeriksa tabel `public.absensi` atau status `Clock In`. Karyawan/Sales dapat melakukan Checkpoint langsung selama sesi aktif dan role memiliki izin `selfService.checkpoint`.
+  2. **Syarat Checkpoint Sales**:
+     - Role memiliki izin `selfService.checkpoint = true` (default aktif untuk semua role aktif) & sesi login valid (`p_token`).
+     - Kolom **Start dari** (`p_start_from`) wajib diisi.
+     - Koordinat GPS **Tiba di** (`p_lat`, `p_lon`) wajib valid (via tombol `Ambil GPS`, tidak null, bukan `0,0`).
+     - Kolom **Remarks** wajib diisi di form UI (`submitCheckpoint`) & **Mode Transport** harus `'Mobil'`, `'Motor'`, atau `'Umum'`. (`Note`, `Firma`, `PIC Client`, dan `No. Telepon` opsional.)
+  3. **Penyebab Sebelumnya Hanya Tersimpan Lokal (`"Checkpoint tersimpan lokal di perangkat."`)**:
+     - `submitCheckpoint` masuk ke blok fallback `localStorage` (`rh_local_checkpoints_v1`) bila error dari Supabase mengandung `/PGRST202|does not exist|Could not find|network|fetch/i`:
+       - Penyebab #1: Sebelum perbaikan `AA.5`, `submitCheckpoint` mengirim `p_latitude`/`p_longitude`/`p_arrived_coord`/`p_checkpoint_at` sehingga PostgREST mengembalikan `PGRST202`.
+       - Penyebab #2: Apabila file SQL `20261204_reports_admin_permissions_and_checkpoints.sql` belum dijalankan di Supabase (atau browser masih memakai cache lama), fungsi `public.rh_submit_checkpoint` tidak ditemukan (`PGRST202`), lalu fallback lokal menelannya tanpa menjelaskan apakah error berasal dari RPC server belum siap atau koneksi.
+     - Selain itu:
+       - `RH_RPC_MUTATION` di `index.html` belum mencakup prefiks `rh_submit` / `rh_admin_`.
+       - Baris yang sudah tersimpan lokal (`local_cp_*`) belum memiliki mekanisme auto-sync ke Supabase saat server/koneksi sudah siap, sedangkan baris yang sudah sukses ke server ikut ditulis ke `rh_local_checkpoints_v1` sehingga berisiko muncul kembali jika dihapus dari admin.
+- **Perubahan yang Diterapkan**:
+  1. **`/index.html`**:
+     - Menambahkan `rh_submit|rh_process|rh_update|rh_create|rh_delete|rh_save|rh_upsert|rh_admin_` ke `RH_RPC_MUTATION`.
+     - Menambahkan `rhSyncPendingLocalCheckpoints()` pada alur `loadTodayCheckpoints()` untuk otomatis menyinkronkan checkpoint `_localOnly` (`local_cp_*`) ke `rh_submit_checkpoint` saat online & RPC siap, lalu membersihkan item tersebut dari `rh_local_checkpoints_v1` setelah berhasil masuk ke database.
+     - Menghentikan penyimpanan permanen baris yang sudah sukses dikirim ke server ke `rh_local_checkpoints_v1`, dan membedakan pesan toast serta log `console.warn` antara error RPC server (`PGRST202`/`Could not find`) vs offline/network.
+  2. **`/tests/pure-logic.test.mjs`**: Memperbarui Test #8 untuk memastikan `rhSyncPendingLocalCheckpoints`, `rh_submit|`, dan penanganan `isRpcMissing` terpasang.
+
+### Sub-Segmen AA.7: Centang Banyak Transaksi & Hapus Massal pada `Manajemen Data` (`#rkp-manage`)
+
+- **Temuan Reading & Analisa**:
+  - Sebelumnya `Manajemen Data` (`#rkp-manage` pada `/index.html`) hanya memiliki tombol `Hapus` satuan per baris dan penghapusan rentang khusus untuk `Checkpoint Sales`. Belum ada checkbox per baris maupun checkbox `Pilih Semua` untuk menghapus beberapa transaksi sekaligus pada `Presensi`, `Time Off`, `Reimbursement`, dan `Checkpoint Sales`.
+- **Perubahan yang Diterapkan**:
+  1. **`/index.html`**:
+     - Menambahkan helper murni `rhUpdateManageSelection()` dan `rhComputeManageSelectionState()` (serta ekspor ke `window`) untuk menghitung jumlah terpilih, status `allSelected`, status `indeterminate`, dan pemangkasan ID yang tidak lagi terlihat.
+     - Menambahkan kolom checkbox header (`data-rk-manage-select-all`) dan checkbox tiap baris (`data-rk-manage-check`, sorotan baris `.rk-manage-row-selected`) khusus `SUPERADMIN` pada keempat tab transaksi: **Presensi**, **Time Off**, **Reimbursement**, dan **Checkpoint Sales**.
+     - Menambahkan tombol aksi massal **`Hapus Terpilih (N)`** (`#rkManageBulkDeleteBtn`) di header tabel yang aktif saat ≥ 1 transaksi dicentang, mengeksekusi penghapusan paralel secara aman (batch 4 transaksi per gelombang memakai RPC kanonik `adminDeleteRecord`, `adminDeleteTimeOff`, `adminDeleteReimbursement` termasuk pembersihan lampiran Storage, serta `rhAdminDeleteSalesCheckpoint` + pembersihan `rh_local_checkpoints_v1` dan invalidasi Dashboard).
+     - Memperbarui guard klik baris `Time Off` agar klik pada checkbox (`input`, `label`, `.rk-manage-check-cell`) tidak membuka modal detail pengajuan.
+  2. **`/tests/pure-logic.test.mjs`**: Menambahkan Test #9 untuk memverifikasi seleksi multi-baris, status `indeterminate`/`allSelected`, pemangkasan ID, serta binding DOM & modal guard.
+
+### Sub-Segmen AA.8: Pin Merah Bentuk Jarum Clock In & Label Permanen Dua Baris pada `Persebaran Karyawan` (`#rkp-attmap`)
+
+- **Temuan Reading & Analisa**:
+  - Pada `paintAttLiveMap()` (`/index.html`), pin `Clock In` memakai jarum tetes air klasik Leaflet (`25x41` px) biru dengan tooltip permanen di atas pin, sedangkan pin `Checkpoint Sales` sebelumnya memakai lingkaran merah kecil (`.rh-red-pin` `28x28` px) tanpa tooltip permanen.
+- **Perubahan yang Diterapkan**:
+  1. **`/index.html`**:
+     - Mengganti ikon marker Checkpoint pada peta `Persebaran Karyawan` menjadi jarum tetes air (`rhCheckpointMapPinHtml()`, `25x41` px, anchor `[12, 41]`) identik dengan bentuk jarum `Clock In`, berwarna merah (`#D92D20` / border `#991B1B`).
+     - Mengubah tooltip marker Checkpoint menjadi permanen (`permanent: true`, `rk-checkpoint-map-label`) di atas jarum dengan format 2 baris: nama karyawan di atas (mis. `Citra Devi Afrinal`) dan `Checkpoint <urutan>` tepat di bawahnya (`Checkpoint 1`), serta melengkapi warna titik legenda biru/merah.
+  2. **`/tests/pure-logic.test.mjs`**: Menambahkan Test #10 untuk memverifikasi SVG jarum merah `25x41` dan format label 2 baris `Nama` -> `Checkpoint 1`.
+
