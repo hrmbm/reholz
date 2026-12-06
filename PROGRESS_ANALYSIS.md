@@ -973,3 +973,69 @@ Hasil pembacaan mendalam seluruh modul di `/index.html`, `/sw.js`, dan `/tests/p
 - **`20261205_full_sync_formulas_areas_deactivation_and_manage.sql`**: `hris_validate_outside_location_attendance`, `hris_reholz_attendance_incentive_guard`, `submit_cuti`, `admin_get_attendance_history`, `hr_save_attendance_adjustment`, `hr_get_attendance_summary`, `hr_get_attendance_monitoring`, `hris_incentive_calculate`, `hr_get_incentive_employee_recap`, `hr_save_incentive_formula`, kolom nonaktif `karyawan` + `hr_deactivate_karyawan` / `hr_reactivate_karyawan` / `hr_get_employee_directory*`, `rh_admin_get_*_range`, `rh_admin_delete_sales_checkpoint*`, `hr_get_dashboard_panels`.
 - **`20261206_checkpoint_daily_reset.sql`**: Reset penomoran harian `sales_checkpoints.sequence_no` per karyawan per hari kalender WIB + pembaruan `rh_submit_checkpoint`, `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`, `hr_get_dashboard_panels`.
 - **`20261207_employee_sync_and_checkpoint_cancellations.sql`** *(baru dibuat, siap dijalankan di Supabase SQL Editor)*: `rh_save_employee_profile`, penambahan kolom approval/pembatalan pada `sales_checkpoints`, helper `rh_cp_is_actor_delegate_or_mgr`, `rh_cancel_checkpoint_request`, `rh_request_checkpoint_cancellation`, `rh_process_checkpoint_approval`, `rh_process_checkpoint_cancellation`, `rh_get_pending_checkpoint_approvals`, serta pembaruan `rh_submit_checkpoint` (validasi transport wajib pilih), `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`, dan `hr_get_dashboard_panels`.
+
+---
+
+## Segmen AD — Audit Backup/Restore Frontend, Fleksibilitas Fitur, Status Migrasi SQL, Auth Google & UI Clean Migrasi DB
+
+**Tanggal Audit**: `2026-12-06`
+
+### 1. Hasil Reading & Temuan Teknis
+
+1. **Backup & Restore dari Frontend Dashboard (`#rkp-dbmigration` + `/server.js`)**:
+   - **Hasil reading**: Halaman `#rkp-dbmigration` sebelumnya baru mendukung `POST /api/migration/probe` (read-only health probe) dan unduh generator skrip Apps Script (`.gs`) serta Google Colab (`.ipynb`), sedangkan tombol `rkMigDriveBackupBtn` (`Kirim Manifest ke Google Drive`) memanggil fungsi `window.rhRunGoogleDriveBackupManifest` yang **belum terdefinisi** sehingga hanya menampilkan toast OAuth.
+   - **Batasan teknis**:
+     - Browser SPA + container Node.js di AI Studio tidak dapat mengeksekusi `pg_dump`/`pg_restore` biner, `rclone`, maupun `supabase functions deploy` secara langsung, dan koneksi TCP langsung ke port Postgres (`5432`/`6543`) diblokir di runtime container (hanya HTTP/HTTPS outbound).
+     - Full restore (DDL skema, RLS, trigger, fungsi `SECURITY DEFINER`, `auth.users`, 4 bucket Storage fisik, dan 2 Edge Functions) tetap membutuhkan Google Colab / CLI.
+   - **Perbaikan yang diterapkan**:
+     - Menambahkan endpoint `POST /api/migration/backup-json` (`backupSupabaseJson` di `/server.js`) yang aman dari SSRF (`validateSupabaseOrigin` hanya ke `https://*.supabase.co`, non-destruktif, tidak menyimpan secret) untuk mengekspor **snapshot JSON seluruh tabel publik + metadata bucket** apabila `Service Role Key Sumber` diisi.
+     - Mengganti tombol rusak `rkMigDriveBackupBtn` menjadi **`Unduh Backup JSON`** (`#rkMigDownloadJsonBtn`) dengan fallback unduh manifest JSON proyek bila `Service Role Key` dikosongkan.
+
+2. **Pembersihan Panduan & UI Clean pada Halaman Migrasi Database (`#rkp-dbmigration`)**:
+   - **Hasil reading**: Masih terdapat kartu panduan `Ringkasan Alur & Kebutuhan Kredensial` (`.rk-mig-explain`, 3 poin teks penjelasan panjang), label panjang pada `unlockBar`, serta teks deskripsi duplikat di `rk-mig-tophead` dan `rk-mig-meta`.
+   - **Perbaikan yang diterapkan**:
+     - Menghapus kartu `Ringkasan Alur & Kebutuhan Kredensial` beserta CSS `.rk-mig-explain` & `.rk-mig-tools-grid`.
+     - Menyederhanakan teks header, bar pembuka PIN, dan kartu aksi menjadi 1 bar **Ekspor Backup & Skrip Migrasi** yang bersih (`Unduh Backup JSON`, `Unduh Apps Script 00:00 WIB (.gs)`, `Unduh Colab Full Restore (.ipynb)`), serta memperbarui badge kartu Settings Hub menjadi `Full Backup · JSON`.
+
+3. **Audit Fleksibilitas Penambahan / Pengurangan Fitur**:
+   - **Fleksibel pada sisi kontrol akses & SQL**: `RH_WORK_RULES` (`hr_app_rules`), matriks role (`#rkp-roleaccess`), penemuan kolom dinamis di `Audit Insentif`, dan pola PostgreSQL RPC-first memudahkan toggle/penambahan modul.
+   - **Hambatan struktural saat ini**: seluruh frontend (`CSS` + `HTML` + 6 blok `<script>`) masih berada di satu berkas monolitik `/index.html` (`32.000+` baris / `~1.92 MB`), dan Edge Function `database/Schema/edge_functions/functions/api/index.ts` masih memuat handler legacy era Apps Script (`cuti`, plaintext `pin`).
+
+4. **Audit Status Migrasi SQL (`/database/Schema/database/schema.sql` vs `/database/migrations/`)**:
+   - Snapshot `schema.sql` (`20261204_010649_UTC`) belum memuat objek dari 4 berkas migrasi di `/database/migrations/`:
+     - `20261204_reports_admin_permissions_and_checkpoints.sql` (`sales_checkpoints`, `rh_cancel_*`, `rh_submit_checkpoint`, dll.)
+     - `20261205_full_sync_formulas_areas_deactivation_and_manage.sql` (normalisasi `Area Sekitar`/`Area Lain`, rumus insentif `HYBRID`/`WFA`, nonaktif karyawan, range Manajemen Data)
+     - `20261206_checkpoint_daily_reset.sql` (reset nomor checkpoint harian per WIB)
+     - `20261207_employee_sync_and_checkpoint_cancellations.sql` (`rh_save_employee_profile`, approval & pembatalan checkpoint)
+   - Keempat migrasi wajib dicek di `public.hris_feature_migrations` dan yang belum tercatat harus dijalankan berurutan (`20261204` -> `20261205` -> `20261206` -> `20261207`).
+
+5. **Audit Auth Google (`/database/Schema/project_metadata/service_config.json`, `schema.sql`, `index.html`)**:
+   - **Hasil reading**: `service_config.json` mencatat `external_google_enabled: false`, `external_google_client_id: null`, `site_url: "http://localhost:3000"`. Seluruh autentikasi HRIS saat ini menggunakan `public.login_pin(p_employee_id, p_pin)` yang menerbitkan token ke `public.app_sessions` (bukan Supabase Auth JWT `auth.uid()`).
+   - **Kesimpulan**: Login Google tidak dapat diaktifkan murni dari frontend saja tanpa perubahan backend (mengaktifkan provider Google di Supabase Auth, memastikan `karyawan.email` terisi & unik, serta menambah RPC/Edge Function server-side untuk memverifikasi JWT Google dan menukarnya menjadi sesi `app_sessions`).
+
+---
+
+## Segmen AE — Penghapusan Storage S3 Keys, Cek Target Kosong, Restore Langsung Data & Storage, serta Apps Script Tahan Limit 6 Menit
+
+**Tanggal**: `2026-12-06`
+
+### 1. Hasil Reading & Perbaikan yang Diterapkan
+
+1. **Penghapusan `Storage S3 Access Key` & `Storage S3 Secret Key` (`/index.html`, `/server.js`)**:
+   - **Analisa**: Sebelumnya UI `#rkp-dbmigration` dan Colab notebook meminta 4 field S3 Key/Password terpisah untuk menyalin Storage. Padahal **`Service Role Key`** sudah cukup untuk mengakses Storage REST API (`/storage/v1/bucket`, `/storage/v1/object/list/...`, `/storage/v1/object/...`) sehingga S3 key terpisah tidak diperlukan.
+   - **Perubahan**: Menghapus `sourceS3Key`, `sourceS3Secret`, `targetS3Key`, `targetS3Secret` dari UI `#rkp-dbmigration` maupun notebook Colab (`rhBuildColabMigrationNotebook`).
+
+2. **Pengecekan Target Kosong & Restore Langsung dari Frontend (`/server.js` + `/index.html`)**:
+   - **Perubahan di `/server.js`**:
+     - `probeSupabaseSide()` menambahkan `isEmptyProject` (`tableCount === 0 && bucketCount === 0`) dan label `Target Kosong & Siap Restore`.
+     - `backupSupabaseJson()` ditingkatkan memakai paginasi `Range` per `1.000` baris (`fetchTableRowsPaginated`) agar tabel besar tidak terpotong batas `10.000`.
+     - Menambahkan `POST /api/migration/sync-to-target` (`syncSupabaseDataAndStorage`): memvalidasi kedua URL via `validateSupabaseOrigin`, memastikan Target kosong secara default (`409` bila Target sudah berisi bucket/data karyawan kecuali `#rkMigAllowNonEmpty` dicentang), menyalin semua bucket Storage + file fisik menggunakan `Service Role Key`, lalu menyalin baris seluruh tabel `public` dalam urutan FK aman + *retry pass*.
+   - **Perubahan di `/index.html`**: Menambahkan tombol **`Restore Data & Storage ke Target`** (`#rkMigSyncTargetBtn`), checkbox pengaman `#rkMigAllowNonEmpty`, dan badge status `Kosong · Siap` pada kartu `Target Supabase Baru`.
+
+3. **Solusi Batas Eksekusi 5–6 Menit pada Google Apps Script (`rhBuildAppsScriptBackupCode`)**:
+   - **Analisa**: Versi sebelumnya menarik seluruh tabel dalam satu kali `runMidnightDeltaBackup()` (`limit=5000`), sehingga rentan terkena error `Exceeded maximum execution time` (limit 6 menit Apps Script) dan tidak menyimpan `LAST_BACKUP_ISO` bila terputus.
+   - **Perubahan**:
+     - Menambahkan `MAX_EXEC_MS = 270000` (**4,5 menit**), paginasi HTTP `Range` (`PAGE_SIZE = 500`), batch sinkronisasi target (`TARGET_BATCH_SIZE = 200`), dan penyimpanan cursor `BACKUP_STATE_JSON` di `PropertiesService`.
+     - Bila waktu eksekusi mendekati 4,5 menit, script otomatis menjadwalkan trigger lanjutan 30 detik kemudian (`continueMidnightDeltaBackup`), melanjutkan dari halaman terakhir, lalu membersihkan trigger sementara & menulis `_manifest.json` setelah seluruh tabel selesai.
+
+

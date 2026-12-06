@@ -8060,19 +8060,21 @@ function rhBuildAppsScriptBackupCode(cfg) {
   return [
     '/**',
     ' * ReHolz HRIS — Backup Delta Harian Tengah Malam (00:00 WIB) ke Google Drive',
-    ' * Jalankan fungsi setupMidnightTrigger() sekali di Google Apps Script.',
-    ' * Simpan SOURCE_SERVICE_ROLE_KEY (dan opsional TARGET_SERVICE_ROLE_KEY) di Project Settings -> Script Properties.',
+    ' * Tahan batas waktu eksekusi 5-6 menit Google Apps Script (time-budget 4.5 menit + resume trigger otomatis).',
+    ' * Jalankan setupMidnightTrigger() sekali. Simpan SOURCE_SERVICE_ROLE_KEY (dan opsional TARGET_SERVICE_ROLE_KEY) di Script Properties.',
     ' */',
     "var SOURCE_SUPABASE_URL = '" + srcUrl + "';",
     "var TARGET_SUPABASE_URL = '" + tgtUrl + "';",
     "var DRIVE_FOLDER_ID = '" + driveFolderId + "';",
     "var DELTA_TABLES = ['absensi', 'pengajuan_cuti', 'sales_checkpoints', 'reimbursement_requests', 'notifikasi', 'activity_logs'];",
     "var MASTER_TABLES = ['karyawan', 'lokasi_kantor', 'rh_app_rules', 'master_cuti'];",
+    'var MAX_EXEC_MS = 270000; // 4.5 menit (aman di bawah limit 6 menit Apps Script)',
+    'var PAGE_SIZE = 500;',
+    'var TARGET_BATCH_SIZE = 200;',
     '',
     'function setupMidnightTrigger() {',
-    '  ScriptApp.getProjectTriggers().forEach(function (t) {',
-    "    if (t.getHandlerFunction() === 'runMidnightDeltaBackup') ScriptApp.deleteTrigger(t);",
-    '  });',
+    '  deleteTriggersByHandler_(\'runMidnightDeltaBackup\');',
+    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
     "  ScriptApp.newTrigger('runMidnightDeltaBackup').timeBased().everyDays(1).atHour(0).nearMinute(5).inTimezone('Asia/Jakarta').create();",
     '}',
     '',
@@ -8080,59 +8082,99 @@ function rhBuildAppsScriptBackupCode(cfg) {
     '  var props = PropertiesService.getScriptProperties();',
     "  var key = props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
     "  if (!key) throw new Error('Set SOURCE_SERVICE_ROLE_KEY di Script Properties terlebih dahulu.');",
+    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
     "  var lastSync = props.getProperty('LAST_BACKUP_ISO') || new Date(Date.now() - 26 * 3600000).toISOString();",
     '  var nowIso = new Date().toISOString();',
-    '  var payload = { exportedAt: nowIso, since: lastSync, source: SOURCE_SUPABASE_URL, tables: {}, counts: {} };',
-    '  DELTA_TABLES.forEach(function (tbl) {',
-    '    var rows = fetchDeltaTable_(SOURCE_SUPABASE_URL, key, tbl, lastSync);',
-    '    payload.tables[tbl] = rows;',
-    '    payload.counts[tbl] = rows.length;',
-    '  });',
-    '  MASTER_TABLES.forEach(function (tbl) {',
-    '    var rows = fetchFullTable_(SOURCE_SUPABASE_URL, key, tbl);',
-    '    payload.tables[tbl] = rows;',
-    '    payload.counts[tbl] = rows.length;',
-    '  });',
-    '  var folder = DRIVE_FOLDER_ID ? DriveApp.getFolderById(DRIVE_FOLDER_ID) : DriveApp.getRootFolder();',
     "  var stamp = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyyMMdd_HHmm');",
-    "  var fileName = 'reholz_delta_backup_' + stamp + '_WIB.json';",
-    "  var file = folder.createFile(fileName, JSON.stringify(payload, null, 2), MimeType.PLAIN_TEXT);",
+    '  var rootFolder = DRIVE_FOLDER_ID ? DriveApp.getFolderById(DRIVE_FOLDER_ID) : DriveApp.getRootFolder();',
+    "  var runFolder = rootFolder.createFolder('reholz_backup_' + stamp + '_WIB');",
+    '  var queue = DELTA_TABLES.map(function (t) { return { name: t, mode: \'delta\' }; }).concat(MASTER_TABLES.map(function (t) { return { name: t, mode: \'full\' }; }));',
+    '  var state = { stamp: stamp, sinceIso: lastSync, nextSinceIso: nowIso, folderId: runFolder.getId(), queue: queue, tableIndex: 0, offset: 0, part: 1, counts: {} };',
+    "  props.setProperty('BACKUP_STATE_JSON', JSON.stringify(state));",
+    '  return processBackupQueue_();',
+    '}',
+    '',
+    'function continueMidnightDeltaBackup() {',
+    '  return processBackupQueue_();',
+    '}',
+    '',
+    'function processBackupQueue_() {',
+    '  var startMs = Date.now();',
+    '  var props = PropertiesService.getScriptProperties();',
+    "  var raw = props.getProperty('BACKUP_STATE_JSON');",
+    "  if (!raw) return { ok: true, skipped: true, reason: 'No active backup cursor' };",
+    '  var state = JSON.parse(raw);',
+    "  var key = props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
     "  var tgtKey = props.getProperty('TARGET_SERVICE_ROLE_KEY');",
-    '  if (TARGET_SUPABASE_URL && tgtKey) {',
-    '    syncDeltaToTarget_(TARGET_SUPABASE_URL, tgtKey, payload.tables);',
+    '  var folder = DriveApp.getFolderById(state.folderId);',
+    '',
+    '  while (state.tableIndex < state.queue.length) {',
+    '    if (Date.now() - startMs >= MAX_EXEC_MS) {',
+    "      props.setProperty('BACKUP_STATE_JSON', JSON.stringify(state));",
+    '      scheduleContinuationTrigger_();',
+    '      return { ok: true, paused: true, nextTableIndex: state.tableIndex, offset: state.offset };',
+    '    }',
+    '    var task = state.queue[state.tableIndex];',
+    '    var rows = fetchTablePage_(SOURCE_SUPABASE_URL, key, task.name, task.mode, state.sinceIso, state.offset, PAGE_SIZE);',
+    '    if (rows.length > 0) {',
+    "      var fname = task.name + '_part' + String(state.part).padStart(3, '0') + '.json';",
+    '      folder.createFile(fname, JSON.stringify(rows), MimeType.PLAIN_TEXT);',
+    '      state.counts[task.name] = (state.counts[task.name] || 0) + rows.length;',
+    '      if (TARGET_SUPABASE_URL && tgtKey) {',
+    '        syncRowsBatchToTarget_(TARGET_SUPABASE_URL, tgtKey, task.name, rows);',
+    '      }',
+    '    }',
+    '    if (rows.length < PAGE_SIZE) {',
+    '      state.tableIndex += 1;',
+    '      state.offset = 0;',
+    '      state.part = 1;',
+    '    } else {',
+    '      state.offset += PAGE_SIZE;',
+    '      state.part += 1;',
+    '    }',
     '  }',
-    "  props.setProperty('LAST_BACKUP_ISO', nowIso);",
-    '  return { ok: true, fileName: file.getName(), fileId: file.getId(), counts: payload.counts };',
+    '',
+    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
+    "  folder.createFile('_manifest.json', JSON.stringify({ exportedAt: state.nextSinceIso, since: state.sinceIso, source: SOURCE_SUPABASE_URL, counts: state.counts }, null, 2), MimeType.PLAIN_TEXT);",
+    "  props.setProperty('LAST_BACKUP_ISO', state.nextSinceIso);",
+    "  props.deleteProperty('BACKUP_STATE_JSON');",
+    '  return { ok: true, completed: true, folderId: state.folderId, counts: state.counts };',
     '}',
     '',
-    'function fetchDeltaTable_(baseUrl, key, table, sinceIso) {',
-    "  var url = baseUrl + '/rest/v1/' + table + '?select=*&or=(updated_at.gte.' + encodeURIComponent(sinceIso) + ',created_at.gte.' + encodeURIComponent(sinceIso) + ')&limit=5000';",
-    '  var resp = UrlFetchApp.fetch(url, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
-    '  if (resp.getResponseCode() >= 400) {',
-    "    var fallbackUrl = baseUrl + '/rest/v1/' + table + '?select=*&created_at=gte.' + encodeURIComponent(sinceIso) + '&limit=5000';",
-    '    resp = UrlFetchApp.fetch(fallbackUrl, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
+    'function scheduleContinuationTrigger_() {',
+    '  deleteTriggersByHandler_(\'continueMidnightDeltaBackup\');',
+    "  ScriptApp.newTrigger('continueMidnightDeltaBackup').timeBased().after(30 * 1000).create();",
+    '}',
+    '',
+    'function deleteTriggersByHandler_(handlerName) {',
+    '  ScriptApp.getProjectTriggers().forEach(function (t) {',
+    '    if (t.getHandlerFunction() === handlerName) ScriptApp.deleteTrigger(t);',
+    '  });',
+    '}',
+    '',
+    'function fetchTablePage_(baseUrl, key, table, mode, sinceIso, offset, pageSize) {',
+    "  var filter = mode === 'delta' ? ('&or=(updated_at.gte.' + encodeURIComponent(sinceIso) + ',created_at.gte.' + encodeURIComponent(sinceIso) + ')') : '';",
+    "  var url = baseUrl + '/rest/v1/' + table + '?select=*' + filter;",
+    "  var headers = { apikey: key, Authorization: 'Bearer ' + key, Range: offset + '-' + (offset + pageSize - 1) };",
+    '  var resp = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true });',
+    "  if (resp.getResponseCode() >= 400 && mode === 'delta') {",
+    "    var fallbackUrl = baseUrl + '/rest/v1/' + table + '?select=*&created_at=gte.' + encodeURIComponent(sinceIso);",
+    '    resp = UrlFetchApp.fetch(fallbackUrl, { headers: headers, muteHttpExceptions: true });',
     '  }',
     '  return resp.getResponseCode() < 300 ? JSON.parse(resp.getContentText() || "[]") : [];',
     '}',
     '',
-    'function fetchFullTable_(baseUrl, key, table) {',
-    "  var url = baseUrl + '/rest/v1/' + table + '?select=*&limit=5000';",
-    '  var resp = UrlFetchApp.fetch(url, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
-    '  return resp.getResponseCode() < 300 ? JSON.parse(resp.getContentText() || "[]") : [];',
-    '}',
-    '',
-    'function syncDeltaToTarget_(targetUrl, targetKey, tables) {',
-    '  Object.keys(tables || {}).forEach(function (tbl) {',
-    '    var rows = tables[tbl];',
-    '    if (!rows || !rows.length) return;',
-    "    UrlFetchApp.fetch(targetUrl + '/rest/v1/' + tbl, {",
+    'function syncRowsBatchToTarget_(targetUrl, targetKey, table, rows) {',
+    '  for (var i = 0; i < rows.length; i += TARGET_BATCH_SIZE) {',
+    '    var chunk = rows.slice(i, i + TARGET_BATCH_SIZE);',
+    "    UrlFetchApp.fetch(targetUrl + '/rest/v1/' + table, {",
     "      method: 'post',",
     "      contentType: 'application/json',",
     "      headers: { apikey: targetKey, Authorization: 'Bearer ' + targetKey, Prefer: 'resolution=merge-duplicates,return=minimal' },",
-    '      payload: JSON.stringify(rows),',
+    '      payload: JSON.stringify(chunk),',
     '      muteHttpExceptions: true',
     '    });',
-    '  });',
+    '  }',
     '}'
   ].join('\n');
 }
@@ -8158,31 +8200,29 @@ function rhBuildColabMigrationNotebook(cfg) {
       cell('markdown', [
         '# ReHolz HRIS — Full Backup & Full Restore Supabase (Database + Storage + Edge Functions + Auth)',
         '',
-        'Notebook ini memindahkan **seluruh proyek secara utuh** (PostgreSQL via Session Pooler `pg_dump`/`pg_restore`, seluruh bucket Storage via `rclone`, serta Edge Functions via Supabase CLI + PAT).',
-        'Tidak ada centang parsial — semua objek dipindahkan lengkap dan hasil arsipnya disimpan langsung ke **Google Drive**.'
+        'Notebook ini memindahkan seluruh proyek (PostgreSQL via Session Pooler `pg_dump`/`pg_restore`, seluruh bucket Storage via `Service Role Key` tanpa S3 key terpisah, serta Edge Functions via Supabase CLI + PAT).'
       ]),
       cell('code', [
-        '#@title 1. Pasang Google Drive & Alat (PostgreSQL Client, rclone, Supabase CLI)',
+        '#@title 1. Pasang Google Drive & Alat (PostgreSQL Client, requests, Supabase CLI)',
         'from google.colab import drive',
         "drive.mount('/content/drive')",
-        '!apt-get -qq update && apt-get -qq install -y postgresql-client rclone unzip',
+        '!apt-get -qq update && apt-get -qq install -y postgresql-client unzip',
+        '!pip -q install requests',
         '!npm install -g supabase@latest >/dev/null 2>&1 || curl -fsSL https://raw.githubusercontent.com/supabase/cli/main/install.sh | sh',
         "!mkdir -p '/content/drive/MyDrive/ReHolz_Backups'",
-        'print("Siap: Postgres client, rclone, dan Supabase CLI terpasang.")'
+        'print("Siap: Postgres client, requests, dan Supabase CLI terpasang.")'
       ]),
       cell('code', [
-        '#@title 2. Konfigurasi Sumber & Target (Isi Secret dengan getpass agar aman)',
+        '#@title 2. Konfigurasi Sumber & Target (Cukup Service Role Key + Pooler + PAT, tanpa S3 key)',
         'import getpass, os',
         "os.environ['SRC_PROJECT_REF'] = " + JSON.stringify(srcRef),
         "os.environ['SRC_SUPABASE_URL'] = " + JSON.stringify(srcUrl),
         "os.environ['TGT_PROJECT_REF'] = " + JSON.stringify(tgtRef) + " or input('Target Project Ref: ').strip()",
         "os.environ['TGT_SUPABASE_URL'] = " + JSON.stringify(tgtUrl) + " or input('Target Supabase URL: ').strip()",
+        "os.environ['SRC_SERVICE_KEY'] = getpass.getpass('Source Service Role Key: ')",
+        "os.environ['TGT_SERVICE_KEY'] = getpass.getpass('Target Service Role Key: ')",
         "os.environ['SRC_POOLER_URI'] = getpass.getpass('Source Session Pooler URI (postgres://...): ')",
         "os.environ['TGT_POOLER_URI'] = getpass.getpass('Target Session Pooler URI (postgres://...): ')",
-        "os.environ['SRC_S3_ACCESS_KEY'] = getpass.getpass('Source Storage S3 Access Key: ')",
-        "os.environ['SRC_S3_SECRET_KEY'] = getpass.getpass('Source Storage S3 Secret Key: ')",
-        "os.environ['TGT_S3_ACCESS_KEY'] = getpass.getpass('Target Storage S3 Access Key: ')",
-        "os.environ['TGT_S3_SECRET_KEY'] = getpass.getpass('Target Storage S3 Secret Key: ')",
         "os.environ['SUPABASE_ACCESS_TOKEN'] = getpass.getpass('Supabase PAT (Personal Access Token): ')",
         "os.environ['DRIVE_OUT_DIR'] = '/content/drive/MyDrive/ReHolz_Backups/' + os.environ['SRC_PROJECT_REF']",
         "os.makedirs(os.environ['DRIVE_OUT_DIR'], exist_ok=True)"
@@ -8200,31 +8240,39 @@ function rhBuildColabMigrationNotebook(cfg) {
         'ls -lh "$OUT"'
       ]),
       cell('code', [
-        '#@title 4. Full Sync Semua Bucket Storage (' + buckets.join(', ') + ') via rclone ke Drive & Target',
-        '%%bash',
-        'set -e',
-        'cat > /root/.config/rclone/rclone.conf <<EOF',
-        '[src_supa]',
-        'type = s3',
-        'provider = Other',
-        'access_key_id = ${SRC_S3_ACCESS_KEY}',
-        'secret_access_key = ${SRC_S3_SECRET_KEY}',
-        'endpoint = ${SRC_SUPABASE_URL}/storage/v1/s3',
-        'region = ap-southeast-1',
-        '',
-        '[tgt_supa]',
-        'type = s3',
-        'provider = Other',
-        'access_key_id = ${TGT_S3_ACCESS_KEY}',
-        'secret_access_key = ${TGT_S3_SECRET_KEY}',
-        'endpoint = ${TGT_SUPABASE_URL}/storage/v1/s3',
-        'region = ap-southeast-1',
-        'EOF',
-        'for B in ' + buckets.join(' ') + '; do',
-        '  echo "Sync bucket: $B"',
-        '  rclone sync "src_supa:$B" "$DRIVE_OUT_DIR/storage/$B" --fast-list --transfers=8 || true',
-        '  rclone sync "$DRIVE_OUT_DIR/storage/$B" "tgt_supa:$B" --fast-list --transfers=8 || true',
-        'done'
+        '#@title 4. Full Sync Semua Bucket Storage (' + buckets.join(', ') + ') via Service Role Key',
+        'import os, requests, urllib.parse',
+        "BUCKETS = " + JSON.stringify(buckets),
+        "src_url, src_key = os.environ['SRC_SUPABASE_URL'].rstrip('/'), os.environ['SRC_SERVICE_KEY']",
+        "tgt_url, tgt_key = os.environ['TGT_SUPABASE_URL'].rstrip('/'), os.environ['TGT_SERVICE_KEY']",
+        'src_h = {"apikey": src_key, "Authorization": f"Bearer {src_key}"}',
+        'tgt_h = {"apikey": tgt_key, "Authorization": f"Bearer {tgt_key}"}',
+        'def list_files(b, prefix=""):',
+        '    out, offset = [], 0',
+        '    while True:',
+        '        r = requests.post(f"{src_url}/storage/v1/object/list/{b}", headers=src_h, json={"prefix": prefix, "limit": 100, "offset": offset})',
+        '        items = r.json() if r.ok else []',
+        '        for it in items:',
+        '            p = f"{prefix}/{it[\'name\']}" if prefix else it["name"]',
+        '            if it.get("id") is None: out.extend(list_files(b, p))',
+        '            else: out.append((p, (it.get("metadata") or {}).get("mimetype", "application/octet-stream")))',
+        '        if len(items) < 100: break',
+        '        offset += 100',
+        '    return out',
+        'src_buckets = {b["id"]: b for b in requests.get(f"{src_url}/storage/v1/bucket", headers=src_h).json() if isinstance(b, dict)}',
+        'for b in BUCKETS:',
+        '    meta = src_buckets.get(b, {"id": b, "name": b, "public": False})',
+        '    requests.post(f"{tgt_url}/storage/v1/bucket", headers=tgt_h, json={"id": b, "name": b, "public": bool(meta.get("public")), "file_size_limit": meta.get("file_size_limit"), "allowed_mime_types": meta.get("allowed_mime_types")})',
+        '    files = list_files(b)',
+        '    for p, mime in files:',
+        '        enc = "/".join(urllib.parse.quote(s, safe="") for s in p.split("/"))',
+        '        dl = requests.get(f"{src_url}/storage/v1/object/{b}/{enc}", headers=src_h)',
+        '        if dl.ok:',
+        '            local_p = os.path.join(os.environ["DRIVE_OUT_DIR"], "storage", b, p)',
+        '            os.makedirs(os.path.dirname(local_p), exist_ok=True)',
+        '            open(local_p, "wb").write(dl.content)',
+        '            requests.post(f"{tgt_url}/storage/v1/object/{b}/{enc}", headers={**tgt_h, "Content-Type": mime, "x-upsert": "true"}, data=dl.content)',
+        '    print(f"Bucket {b}: {len(files)} file selesai.")'
       ]),
       cell('code', [
         '#@title 5. Restore Database ke Target + Deploy Ulang Edge Functions (' + edgeFunctions.join(', ') + ')',
@@ -18645,7 +18693,7 @@ function downloadAppHtml() {
       cards.push({
         p: 'dbmigration',
         title: 'Migrasi & Backup DB',
-        badge: 'Full Backup · Drive',
+        badge: 'Full Backup · JSON',
         tone: 'emerald',
         icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 5v6c0 1.66-4 3-9 3s-9-1.34-9-3V5"/><path d="M21 11v6c0 1.66-4 3-9 3s-9-1.34-9-3v-6"/></svg>'
       });
@@ -28719,7 +28767,7 @@ function renderIncentiveFormulaPage(){
   };
 
   /* ---------------- MIGRASI & FULL BACKUP DATABASE (SUPERADMIN ONLY) ---------------- */
-  var migUI = { unlocked: false, runningProbe: '', targetUrl: '', targetRef: '', sourcePooler: '', sourceServiceKey: '', sourceS3Key: '', sourceS3Secret: '', pat: '', targetPooler: '', targetServiceKey: '', targetS3Key: '', targetS3Secret: '', sourceProbe: null, targetProbe: null };
+  var migUI = { unlocked: false, runningProbe: '', exportingJson: false, syncingTarget: false, allowNonEmptyTarget: false, targetUrl: '', targetRef: '', sourcePooler: '', sourceServiceKey: '', pat: '', targetPooler: '', targetServiceKey: '', sourceProbe: null, targetProbe: null };
   function migReadLogs() {
     try { var arr = JSON.parse(localStorage.getItem('rh_migration_logs_v1') || '[]'); return Array.isArray(arr) ? arr : []; }
     catch (e) { return []; }
@@ -28752,14 +28800,14 @@ function renderIncentiveFormulaPage(){
     var srcUrl = String(window.SUPABASE_URL || 'https://qfnlnaaamgbdfpapalvc.supabase.co');
     var srcRef = (srcUrl.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i) || [])[1] || 'qfnlnaaamgbdfpapalvc';
     var unlockBar = migUI.unlocked
-      ? '<div class="rk-mig-security on"><span>🔓 Mode Lihat &amp; Ubah Secret Aktif</span><button type="button" class="rk-mini ghost" id="rkMigLockBtn">Kunci Kembali Secret</button></div>'
-      : '<div class="rk-mig-security"><span>🔐 Secret terkunci demi keamanan. Klik ikon mata (👁) atau masukkan PIN untuk membuka.</span><button type="button" class="rk-mini primary" id="rkMigUnlockBtn">Buka Secret dengan PIN</button></div>';
+      ? '<div class="rk-mig-security on"><span>🔓 Secret Terbuka</span><button type="button" class="rk-mini ghost" id="rkMigLockBtn">Kunci Secret</button></div>'
+      : '<div class="rk-mig-security"><span>🔐 Secret Terkunci</span><button type="button" class="rk-mini primary" id="rkMigUnlockBtn">Buka Secret dengan PIN</button></div>';
     function secretField(label, key, placeholder) {
       var val = String(migUI[key] || '');
       var type = migUI.unlocked ? 'text' : 'password';
       return '<label class="rk-mig-field"><span>' + escH(label) + '</span><div class="rk-mig-secret-wrap">' +
         '<input type="' + type + '" class="rk-in" data-mig-key="' + escH(key) + '" value="' + escH(val) + '" placeholder="' + escH(placeholder || '') + '"' + (migUI.unlocked ? '' : ' readonly') + '>' +
-        '<button type="button" class="rk-mig-eye" data-mig-eye="1" title="' + (migUI.unlocked ? 'Kunci secret' : 'Lihat/ubah secret (wajib PIN)') + '" aria-label="Toggle lihat secret">' + (migUI.unlocked ? '🙈' : '👁') + '</button>' +
+        '<button type="button" class="rk-mig-eye" data-mig-eye="1" title="' + (migUI.unlocked ? 'Kunci secret' : 'Lihat/ubah secret') + '" aria-label="Toggle lihat secret">' + (migUI.unlocked ? '🙈' : '👁') + '</button>' +
       '</div></label>';
     }
     var srcProbeTxt = migUI.sourceProbe
@@ -28768,59 +28816,49 @@ function renderIncentiveFormulaPage(){
     var tgtProbeTxt = migUI.targetProbe
       ? '<div class="rk-mig-probe ' + (migUI.targetProbe.ok ? 'ok' : 'no') + '">' + escH(migUI.targetProbe.summary || '') + '</div>'
       : '';
+    var tgtBadge = (migUI.targetProbe && migUI.targetProbe.raw && migUI.targetProbe.raw.isEmptyProject)
+      ? '<span class="rk-pill ok">Kosong · Siap</span>'
+      : '<span class="rk-pill info">Tujuan</span>';
     var logs = migReadLogs();
     root.innerHTML =
       '<div class="rk-card">' +
         '<div class="rk-mig-tophead">' +
-          '<div><h3>Full Backup &amp; Migrasi Utuh Supabase</h3><div class="rk-card-sub">Seluruh Database, Auth, 4 Bucket Storage, dan 2 Edge Functions dipaketkan penuh tanpa pilihan parsial.</div></div>' +
-          '<span class="rk-pill ok">Full Backup &amp; Full Restore</span>' +
+          '<div><h3>Full Backup &amp; Migrasi Supabase</h3><div class="rk-card-sub">Postgres · Auth · 4 Storage Buckets · 2 Edge Functions</div></div>' +
+          '<span class="rk-pill ok">Full Package</span>' +
         '</div>' +
         unlockBar +
         '<div class="rk-mig-grid">' +
           '<section class="rk-mig-card">' +
             '<div class="rk-mig-card-head"><h4>Database Saat Ini</h4><span class="rk-pill ok">Aktif</span></div>' +
-            '<div class="rk-mig-meta"><div><small>Project Ref</small><b>' + escH(srcRef) + '</b></div><div><small>Endpoint URL</small><b>' + escH(srcUrl) + '</b></div><div><small>Cakupan Utuh</small><b>Postgres + Auth + 4 Storage Buckets + 2 Edge Functions</b></div></div>' +
-            secretField('Session Pooler URI Sumber', 'sourcePooler', 'postgres://postgres.' + srcRef + ':***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
+            '<div class="rk-mig-meta"><div><small>Project Ref</small><b>' + escH(srcRef) + '</b></div><div><small>Endpoint URL</small><b>' + escH(srcUrl) + '</b></div></div>' +
             secretField('Service Role Key Sumber', 'sourceServiceKey', 'eyJhbGciOi...') +
-            secretField('Storage S3 Access Key Sumber', 'sourceS3Key', 'Access Key ID S3 Supabase') +
-            secretField('Storage S3 Secret Key Sumber', 'sourceS3Secret', 'Secret Access Key S3 Supabase') +
-            secretField('Supabase Personal Access Token (PAT)', 'pat', 'sbp_...') +
+            secretField('Session Pooler URI Sumber (Opsional · Colab)', 'sourcePooler', 'postgres://postgres.' + srcRef + ':***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
+            secretField('Supabase PAT (Opsional · Cek Edge Functions)', 'pat', 'sbp_...') +
             '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeSrc"' + (migUI.runningProbe === 'source' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'source' ? 'Menguji…' : 'Test Ringan Sumber') + '</button></div>' +
             srcProbeTxt +
           '</section>' +
           '<section class="rk-mig-card target">' +
-            '<div class="rk-mig-card-head"><h4>Target Supabase Baru</h4><span class="rk-pill info">Tujuan</span></div>' +
+            '<div class="rk-mig-card-head"><h4>Target Supabase Baru</h4>' + tgtBadge + '</div>' +
             '<label class="rk-mig-field"><span>Project Ref Target</span><input type="text" class="rk-in" id="rkMigTargetRef" data-mig-plain="targetRef" value="' + escH(migUI.targetRef) + '" placeholder="contoh: abcd1234efgh5678"></label>' +
             '<label class="rk-mig-field"><span>URL Supabase Target</span><input type="url" class="rk-in" id="rkMigTargetUrl" data-mig-plain="targetUrl" value="' + escH(migUI.targetUrl) + '" placeholder="https://abcd1234efgh5678.supabase.co"></label>' +
-            secretField('Session Pooler URI Target', 'targetPooler', 'postgres://postgres.target:***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
             secretField('Service Role Key Target', 'targetServiceKey', 'eyJhbGciOi...') +
-            secretField('Storage S3 Access Key Target', 'targetS3Key', 'Target S3 Access Key ID') +
-            secretField('Storage S3 Secret Key Target', 'targetS3Secret', 'Target S3 Secret Key') +
+            secretField('Session Pooler URI Target (Opsional · Colab)', 'targetPooler', 'postgres://postgres.target:***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
             '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeTgt"' + (migUI.runningProbe === 'target' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'target' ? 'Menguji…' : 'Test Ringan Target') + '</button></div>' +
             tgtProbeTxt +
           '</section>' +
         '</div>' +
       '</div>' +
-      '<div class="rk-mig-tools-grid">' +
-        '<section class="rk-card">' +
-          '<h4>Google Drive &amp; Otomatisasi</h4>' +
-          '<div id="rkMigDriveBox" class="rk-mig-drive-box">' +
-            '<p class="rk-card-sub">Backup penuh &amp; delta harian dapat dikirim langsung ke Google Drive Anda.</p>' +
-            '<div class="rk-mig-actions">' +
-              '<button type="button" class="rk-btn" id="rkMigDriveBackupBtn">Kirim Manifest ke Google Drive</button>' +
-              '<button type="button" class="rk-btn ghost" id="rkMigDownloadGsBtn">Unduh Apps Script 00:00 WIB (.gs)</button>' +
-              '<button type="button" class="rk-btn ghost" id="rkMigDownloadIpBtn">Unduh Colab Full Restore (.ipynb)</button>' +
-            '</div>' +
-          '</div>' +
-        '</section>' +
-        '<section class="rk-card">' +
-          '<h4>Ringkasan Alur &amp; Kebutuhan Kredensial</h4>' +
-          '<ul class="rk-mig-explain">' +
-            '<li><b>Apps Script (00:00 WIB):</b> Menarik data baru harian (<i>delta</i>) via REST API ke Google Drive tanpa timeout.</li>' +
-            '<li><b>Google Colab (<code>pg_dump</code> + <code>rclone</code> + CLI):</b> Full backup &amp; full restore utuh seluruh skema, data, fungsi, trigger, Auth, 4 bucket Storage, dan Edge Functions.</li>' +
-            '<li><b>PAT &amp; Session Pooler tetap wajib:</b> Anon/REST Key tidak bisa menyalin DDL, fungsi SQL, trigger, maupun deploy Edge Function; Colab juga butuh IPv4 Session Pooler URI.</li>' +
-          '</ul>' +
-        '</section>' +
+      '<div class="rk-card" style="margin:16px 0">' +
+        '<div class="rk-mig-tophead" style="margin-bottom:10px">' +
+          '<h4>Ekspor &amp; Restore Langsung</h4>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#3D5948;cursor:pointer"><input type="checkbox" id="rkMigAllowNonEmpty"' + (migUI.allowNonEmptyTarget ? ' checked' : '') + '> Izinkan timpa jika Target tidak kosong</label>' +
+        '</div>' +
+        '<div class="rk-mig-actions" style="margin-top:0">' +
+          '<button type="button" class="rk-btn" id="rkMigDownloadJsonBtn"' + (migUI.exportingJson ? ' disabled' : '') + '>' + (migUI.exportingJson ? 'Menyiapkan Backup…' : 'Unduh Backup JSON') + '</button>' +
+          '<button type="button" class="rk-btn" id="rkMigSyncTargetBtn"' + (migUI.syncingTarget ? ' disabled' : '') + '>' + (migUI.syncingTarget ? 'Menyalin Data &amp; Storage…' : 'Restore Data &amp; Storage ke Target') + '</button>' +
+          '<button type="button" class="rk-btn ghost" id="rkMigDownloadGsBtn">Unduh Apps Script 00:00 WIB (.gs)</button>' +
+          '<button type="button" class="rk-btn ghost" id="rkMigDownloadIpBtn">Unduh Colab Full Restore (.ipynb)</button>' +
+        '</div>' +
       '</div>' +
       '<div class="rk-card">' +
         '<div class="rk-mig-tophead"><h4>Log Backup &amp; Uji Migrasi</h4><button type="button" class="rk-mini ghost" id="rkMigClearLogBtn">Bersihkan Log</button></div>' +
@@ -28830,7 +28868,7 @@ function renderIncentiveFormulaPage(){
               return '<tr><td>' + escH(l.waktu) + '</td><td><b>' + escH(l.action) + '</b></td><td><span class="rk-pill ' + (l.status === 'OK' ? 'ok' : (l.status === 'GAGAL' ? 'no' : 'info')) + '">' + escH(l.status) + '</span></td><td>' + escH(l.detail) + '</td></tr>';
             }).join('') +
             '</tbody></table></div>'
-          : '<div class="rk-empty">Belum ada log migrasi atau backup di browser ini.</div>') +
+          : '<div class="rk-empty">Belum ada log aktivitas.</div>') +
       '</div>';
 
     Array.prototype.forEach.call(root.querySelectorAll('[data-mig-key]'), function (inp) {
@@ -28947,12 +28985,85 @@ function renderIncentiveFormulaPage(){
       rkToast('Notebook Colab (.ipynb) diunduh.');
       renderDbMigrationPage();
     };
-    var drvBtn = document.getElementById('rkMigDriveBackupBtn');
-    if (drvBtn) drvBtn.onclick = function () {
-      if (typeof window.rhRunGoogleDriveBackupManifest === 'function') {
-        window.rhRunGoogleDriveBackupManifest({ sourceRef: srcRef, sourceUrl: srcUrl, targetRef: migUI.targetRef, targetUrl: migUI.targetUrl });
-      } else {
-        rkToast('Selesaikan izin koneksi Google Drive OAuth yang muncul agar unggah langsung aktif.');
+    var jsonBtn = document.getElementById('rkMigDownloadJsonBtn');
+    if (jsonBtn) jsonBtn.onclick = async function () {
+      var stamp = new Date(Date.now() + 7 * 3600000).toISOString().replace(/[:T]/g, '-').slice(0, 16) + '_WIB';
+      if (!String(migUI.sourceServiceKey || '').trim()) {
+        var manifest = {
+          exportedAt: new Date().toISOString(),
+          mode: 'project_manifest',
+          source: { projectRef: srcRef, url: srcUrl },
+          target: { projectRef: migUI.targetRef || '', url: migUI.targetUrl || '' },
+          storageBuckets: ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments'],
+          edgeFunctions: ['api', 'photo-retention-worker']
+        };
+        var mfName = 'reholz_project_manifest_' + srcRef + '_' + stamp + '.json';
+        migDownloadFile(mfName, JSON.stringify(manifest, null, 2), 'application/json;charset=utf-8');
+        migAppendLog('Unduh Manifest Proyek', 'OK', mfName);
+        rkToast('Manifest JSON diunduh. Isi Service Role Key Sumber untuk backup seluruh isi tabel.');
+        renderDbMigrationPage();
+        return;
+      }
+      migUI.exportingJson = true;
+      renderDbMigrationPage();
+      try {
+        var resp = await fetch('/api/migration/backup-json', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: srcUrl, serviceRoleKey: migUI.sourceServiceKey })
+        });
+        var data = await resp.json();
+        if (!resp.ok || !data || !data.ok) {
+          throw new Error((data && data.error) || 'Gagal mengunduh snapshot database.');
+        }
+        var fname = 'reholz_db_snapshot_' + srcRef + '_' + stamp + '.json';
+        migDownloadFile(fname, JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
+        migAppendLog('Backup JSON Snapshot', 'OK', data.tableCount + ' tabel, ' + data.rowTotal + ' baris -> ' + fname);
+        rkToast('Backup JSON selesai (' + data.tableCount + ' tabel, ' + data.rowTotal + ' baris).');
+      } catch (err) {
+        var msg = (err && err.message) || 'Gagal menjalankan backup JSON.';
+        migAppendLog('Backup JSON Snapshot', 'GAGAL', msg);
+        rkToast(msg);
+      } finally {
+        migUI.exportingJson = false;
+        renderDbMigrationPage();
+      }
+    };
+    var allowNonEmptyEl = document.getElementById('rkMigAllowNonEmpty');
+    if (allowNonEmptyEl) allowNonEmptyEl.onchange = function () { migUI.allowNonEmptyTarget = !!allowNonEmptyEl.checked; };
+    var syncBtn = document.getElementById('rkMigSyncTargetBtn');
+    if (syncBtn) syncBtn.onclick = async function () {
+      if (!String(migUI.sourceServiceKey || '').trim() || !String(migUI.targetUrl || '').trim() || !String(migUI.targetServiceKey || '').trim()) {
+        rkToast('Isi Service Role Key Sumber, URL Target, dan Service Role Key Target terlebih dahulu.');
+        return;
+      }
+      migUI.syncingTarget = true;
+      renderDbMigrationPage();
+      try {
+        var resp = await fetch('/api/migration/sync-to-target', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceUrl: srcUrl,
+            sourceServiceKey: migUI.sourceServiceKey,
+            targetUrl: migUI.targetUrl,
+            targetServiceKey: migUI.targetServiceKey,
+            allowNonEmptyTarget: !!migUI.allowNonEmptyTarget
+          })
+        });
+        var data = await resp.json();
+        if (!resp.ok || !data || (!data.ok && !data.schemaMissingOnTarget)) {
+          throw new Error((data && data.error) || 'Gagal menyinkronkan Data & Storage ke Target.');
+        }
+        migAppendLog('Restore Data & Storage', data.schemaMissingOnTarget ? 'INFO' : 'OK', data.summary || 'Selesai.');
+        rkToast(data.summary || 'Sync selesai.');
+      } catch (err) {
+        var msg = (err && err.message) || 'Gagal menyinkronkan ke Target.';
+        migAppendLog('Restore Data & Storage', 'GAGAL', msg);
+        rkToast(msg);
+      } finally {
+        migUI.syncingTarget = false;
+        renderDbMigrationPage();
       }
     };
     var clrBtn = document.getElementById('rkMigClearLogBtn');
@@ -31983,7 +32094,6 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-mig-security { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid #DCE7DE; background: #F7FAF8; font-size: 12px; color: #354D3E; margin-bottom: 16px; flex-wrap: wrap; }
 .rk-mig-security.on { background: #ECF7F0; border-color: #9BC8AA; color: #00553A; }
 .rk-mig-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.rk-mig-tools-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
 .rk-mig-card { border: 1px solid #DCE7DE; border-radius: 12px; padding: 16px; background: #FCFEFC; display: flex; flex-direction: column; gap: 10px; }
 .rk-mig-card.target { background: #FFFFFF; }
 .rk-mig-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -31997,8 +32107,6 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-mig-probe { padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
 .rk-mig-probe.ok { background: #EAF6EE; color: #00553A; border: 1px solid #A8D5B9; }
 .rk-mig-probe.no { background: #FEF2F2; color: #991B1B; border: 1px solid #FECACA; }
-.rk-mig-explain { margin: 8px 0 0 18px; display: grid; gap: 6px; font-size: 12px; color: #3D5948; line-height: 1.5; }
-@media (max-width: 980px) { .rk-mig-grid, .rk-mig-tools-grid { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .rk-mig-grid { grid-template-columns: 1fr; } }
 </style>
-
 </body></html>

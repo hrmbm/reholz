@@ -521,16 +521,25 @@ test('18. Full Backup & DB Migration UI covers full project without partial chec
   assert.ok(html.includes('id="rkp-dbmigration"'));
   assert.ok(html.includes('Database Saat Ini'));
   assert.ok(html.includes('Target Supabase Baru'));
+  assert.ok(html.includes('id="rkMigDownloadJsonBtn"'));
+  assert.ok(html.includes('id="rkMigSyncTargetBtn"'));
   assert.ok(html.includes("api('verifyPinQuick'"));
   assert.ok(!html.includes('data-mig-select-table'));
+  assert.ok(!html.includes('rk-mig-explain'), 'Unnecessary guide list must be removed for UI clean');
+  assert.ok(!html.includes('rhRunGoogleDriveBackupManifest'), 'Broken Drive OAuth toast handler must be removed');
+  assert.ok(!html.includes('sourceS3Key') && !html.includes('targetS3Key'), 'Confusing Storage S3 key inputs must be removed');
 
   const gsCode = w.rhBuildAppsScriptBackupCode({ sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co' });
   assert.ok(gsCode.includes('runMidnightDeltaBackup'));
+  assert.ok(gsCode.includes('continueMidnightDeltaBackup'));
+  assert.ok(gsCode.includes('MAX_EXEC_MS = 270000'));
+  assert.ok(gsCode.includes('BACKUP_STATE_JSON'));
   assert.ok(gsCode.includes("inTimezone('Asia/Jakarta')"));
 
   const nbRaw = w.rhBuildColabMigrationNotebook({ sourceRef: 'qfnlnaaamgbdfpapalvc', targetRef: 'newprojref' });
   const nb = JSON.parse(nbRaw);
   assert.ok(Array.isArray(nb.cells) && nb.cells.length >= 5);
+  assert.ok(!nbRaw.includes('SRC_S3_ACCESS_KEY'), 'Colab notebook should use Service Role Key instead of separate S3 keys');
   for (const b of ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments']) {
     assert.ok(nbRaw.includes(b), `Colab notebook must migrate bucket ${b}`);
   }
@@ -538,13 +547,19 @@ test('18. Full Backup & DB Migration UI covers full project without partial chec
     assert.ok(nbRaw.includes(fn), `Colab notebook must deploy Edge Function ${fn}`);
   }
 
-  const { validateSupabaseOrigin, isValidSessionPoolerUri } = await import('../server.js');
+  const { validateSupabaseOrigin, isValidSessionPoolerUri, backupSupabaseJson, syncSupabaseDataAndStorage } = await import('../server.js');
   assert.equal(validateSupabaseOrigin('http://169.254.169.254/latest/meta-data').ok, false);
   assert.equal(validateSupabaseOrigin('http://localhost:54321').ok, false);
   assert.equal(validateSupabaseOrigin('https://evil.com/supabase.co').ok, false);
   assert.equal(validateSupabaseOrigin('https://qfnlnaaamgbdfpapalvc.supabase.co').ok, true);
   assert.equal(isValidSessionPoolerUri('postgres://postgres.abc:pass@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres').isSessionPooler, true);
+  assert.equal((await backupSupabaseJson({ url: 'http://127.0.0.1', serviceRoleKey: 'x' })).ok, false);
+  assert.equal((await backupSupabaseJson({ url: 'https://qfnlnaaamgbdfpapalvc.supabase.co', serviceRoleKey: '' })).ok, false);
+  assert.equal((await syncSupabaseDataAndStorage({ sourceUrl: 'http://127.0.0.1', targetUrl: 'https://newproj.supabase.co', sourceServiceKey: 'a', targetServiceKey: 'b' })).ok, false);
+  assert.equal((await syncSupabaseDataAndStorage({ sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co', targetUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co', sourceServiceKey: 'a', targetServiceKey: 'b' })).ok, false);
   assert.ok(serverJs.includes("app.post('/api/migration/probe'"));
+  assert.ok(serverJs.includes("app.post('/api/migration/backup-json'"));
+  assert.ok(serverJs.includes("app.post('/api/migration/sync-to-target'"));
 });
 
 test('19. Reimbursement mobile & desktop screens omit unnecessary instructional clutter', () => {
