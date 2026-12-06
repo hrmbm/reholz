@@ -10,6 +10,8 @@ const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 const mig04 = fs.readFileSync(path.join(ROOT, 'database/migrations/20261204_reports_admin_permissions_and_checkpoints.sql'), 'utf8');
 const mig05 = fs.readFileSync(path.join(ROOT, 'database/migrations/20261205_full_sync_formulas_areas_deactivation_and_manage.sql'), 'utf8');
 const mig06 = fs.readFileSync(path.join(ROOT, 'database/migrations/20261206_checkpoint_daily_reset.sql'), 'utf8');
+const mig07 = fs.readFileSync(path.join(ROOT, 'database/migrations/20261207_employee_sync_and_checkpoint_cancellations.sql'), 'utf8');
+const serverJs = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 
 function loadPureHelpers() {
   const startMarker = '/* ---------- Flexible Work Rules & Area Restrictions Engine ---------- */';
@@ -41,14 +43,14 @@ function loadPureHelpers() {
 const { w } = loadPureHelpers();
 
 test('1. Release markers across index.html & sw.js are synchronized', () => {
-  assert.match(html, /<meta name="reholz-release" content="v14\.17\.0-hris-full-sync">/);
-  assert.match(html, /<meta name="app-release" content="v14\.17\.0-hris-full-sync">/);
-  assert.match(html, /var RH_HTML_RELEASE = 'v14\.17\.0-hris-full-sync';/);
-  assert.match(html, /var RH_DISPLAY_VERSION = 'v14\.17\.0';/);
-  assert.match(html, /\.\/sw\.js\?v=95/);
-  assert.match(sw, /const RH_SW_RELEASE = 'v95-hris-full-sync';/);
-  assert.match(sw, /const RH_EXPECTED_HTML_RELEASE = 'v14\.17\.0-hris-full-sync';/);
-  assert.match(sw, /const RH_SHELL_CACHE = 'rehholz-app-shell-v95';/);
+  assert.match(html, /<meta name="reholz-release" content="v14\.18\.0-hris-audit-fixes">/);
+  assert.match(html, /<meta name="app-release" content="v14\.18\.0-hris-audit-fixes">/);
+  assert.match(html, /var RH_HTML_RELEASE = 'v14\.18\.0-hris-audit-fixes';/);
+  assert.match(html, /var RH_DISPLAY_VERSION = 'v14\.18\.0';/);
+  assert.match(html, /\.\/sw\.js\?v=96/);
+  assert.match(sw, /const RH_SW_RELEASE = 'v96-hris-audit-fixes';/);
+  assert.match(sw, /const RH_EXPECTED_HTML_RELEASE = 'v14\.18\.0-hris-audit-fixes';/);
+  assert.match(sw, /const RH_SHELL_CACHE = 'rehholz-app-shell-v96';/);
 });
 
 test('2. Legacy terminology ("Area lainnya" / "Surabaya & Sekitarnya") removed from UI & standardized', () => {
@@ -423,6 +425,134 @@ test('12. All interactive tables have search filters and unnecessary UI guides a
   assert.ok(!html.includes('Kolom Total adalah penjumlahan seluruh komponen'));
   assert.ok(!html.includes('Mencatat error JavaScript dan Promise'));
 });
+
+test('13. Desktop employee modals guard backdrop drag-close, expose Role/all fields, and provide 10 smart dropdowns', () => {
+  assert.ok(html.includes('shade.dataset.downOnBackdrop'));
+  assert.ok(html.includes('id="edRole"'));
+  assert.ok(html.includes("api('hrSaveEmployeeProfile'"));
+  assert.ok(html.includes('delete empUI.detailExtraByNik[data.nik]'));
+  assert.ok(mig07.includes('CREATE OR REPLACE FUNCTION public.rh_save_employee_profile'));
+
+  const comboFields = ['department', 'jobLevel', 'jobPosition', 'jobCode', 'grade', 'className', 'education', 'religion', 'maritalStatus', 'bankName'];
+  for (const field of comboFields) {
+    const opts = w.rhEmpComboOptions(field, [{ department: 'Custom Div', bank_name: 'Bank Custom' }], 'Nilai Baru');
+    assert.ok(opts.includes('Nilai Baru'), `${field} options must include current value`);
+    assert.ok(html.includes(`empComboSelect(`) && html.includes(`'${field}'`), `Editor must render combo select for ${field}`);
+  }
+  assert.equal(w.rhEmpComboValue('BCA', 'Custom'), 'BCA');
+  assert.equal(w.rhEmpComboValue('__OTHER__', 'Bank Daerah'), 'Bank Daerah');
+});
+
+test('14. Sales checkpoint defaults transport to Pilih..., enforces cancellation workflow, and skips cancelled rows in numbering', () => {
+  assert.match(html, /<select id="cpTransportMode">[\s\S]*?<option value="" selected>Pilih\.\.\.<\/option>/);
+  const normBlank = w.rhNormalizeCheckpointRow({ id: '1', employee_id: 'E1', checkpoint_date: '2026-12-06', checkpoint_at: '2026-12-06T02:00:00Z' });
+  assert.equal(normBlank.transportMode, '');
+
+  assert.equal(w.rhCanDirectCancelCheckpoint({ id: 'c1', employee_id: '0010', status: 'PENDING_ATASAN' }, '0010'), true);
+  assert.equal(w.rhCanDirectCancelCheckpoint({ id: 'c2', employee_id: '0010', status: 'DISETUJUI' }, '0010'), false);
+  assert.equal(w.rhCanRequestCancelCheckpoint({ id: 'c2', employee_id: '0010', status: 'DISETUJUI' }, '0010'), true);
+  assert.equal(w.rhCanRequestCancelCheckpoint({ id: 'c3', employee_id: '0010', status: 'DISETUJUI', cancel_status: 'PENDING_ATASAN' }, '0010'), false);
+  assert.equal(w.rhCheckpointStatusPresentation({ status: 'DISETUJUI', cancel_status: 'PENDING_HR' }).text, 'Batal · Menunggu Superadmin');
+  assert.equal(w.rhCheckpointStatusPresentation({ status: 'DIBATALKAN' }).tone, 'info');
+
+  const mixed = [
+    { id: 'c1', employee_id: 'E1', checkpoint_date: '2026-12-06', checkpoint_at: '2026-12-06T01:00:00Z', company_firm: 'PT Batal', status: 'DIBATALKAN', cancel_status: 'DISETUJUI' },
+    { id: 'c2', employee_id: 'E1', checkpoint_date: '2026-12-06', checkpoint_at: '2026-12-06T02:00:00Z', company_firm: 'PT Aktif', status: 'PENDING_ATASAN' }
+  ];
+  const numbered = w.rhAssignDailyCheckpointNumbers(mixed);
+  const byId = Object.fromEntries(numbered.map((r) => [r.id, r]));
+  assert.equal(byId.c1.sequenceNo, 0);
+  assert.equal(byId.c2.sequenceNo, 1);
+  assert.equal(w.rhResolveNextCheckpointStartFrom(mixed, '2026-12-06'), 'PT Aktif');
+
+  for (const fn of [
+    'rh_cancel_checkpoint_request',
+    'rh_request_checkpoint_cancellation',
+    'rh_process_checkpoint_approval',
+    'rh_process_checkpoint_cancellation',
+    'rh_get_pending_checkpoint_approvals'
+  ]) {
+    assert.ok(mig07.includes(`CREATE OR REPLACE FUNCTION public.${fn}`), `20261207 must define ${fn}`);
+  }
+});
+
+test('15. Manajemen Data enforces 24-hour time inputs and formatting', () => {
+  assert.ok(html.includes('id="rkAdjustHour"'));
+  assert.ok(html.includes('id="rkAdjustMinute"'));
+  assert.equal(w.rhFormatTime24('02:30 PM'), '14:30');
+  assert.equal(w.rhFormatTime24('12:05 AM'), '00:05');
+  assert.equal(w.rhFormatTime24('8:7:00') !== undefined, true);
+  assert.match(w.rhFormatCheckpointDateTime('2026-12-06T01:05:00Z'), /\b08:05:00$/);
+});
+
+test('16. Global error filter suppresses benign browser/network noise and removes admin-contact boilerplate', () => {
+  assert.equal(w.rhShouldNotifyGlobalError(new Error('ResizeObserver loop limit exceeded')), false);
+  assert.equal(w.rhShouldNotifyGlobalError(new Error('AbortError')), false);
+  assert.equal(w.rhShouldNotifyGlobalError(new Error('Failed to fetch')), false);
+  assert.equal(w.rhShouldNotifyGlobalError('Script error.', 'https://tile.openstreetmap.org/1/2/3.png'), false);
+  assert.equal(w.rhShouldNotifyGlobalError(new Error('Validasi input salah')), true);
+  assert.ok(!/Hubungi administrator/i.test(html), 'UI copy must not contain "Hubungi administrator"');
+  assert.ok(!html.includes('Terjadi kendala. Muat ulang halaman'), 'Spurious reload toast message must be removed');
+});
+
+test('17. PWA approver 10:00 WIB reminder & Service Worker app badge logic work accurately', () => {
+  // 09:59 WIB -> 02:59 UTC (before 10:00 WIB)
+  const before10 = w.rhComputeApproverNotificationState({ absensi: [{}], cuti: [{}, {}] }, new Date('2026-12-06T02:59:00Z'), '');
+  assert.equal(before10.hourWib, 9);
+  assert.equal(before10.totalPending, 3);
+  assert.equal(before10.shouldNotify, false);
+
+  // 10:05 WIB -> 03:05 UTC (past 10:00 WIB, not yet notified today)
+  const at10 = w.rhComputeApproverNotificationState({ absensi: [{}], cuti: [{}, {}], checkpoints: [{}] }, new Date('2026-12-06T03:05:00Z'), '2026-12-05');
+  assert.equal(at10.hourWib, 10);
+  assert.equal(at10.totalPending, 4);
+  assert.equal(at10.shouldNotify, true);
+
+  // Already notified today in WIB -> deduplicated
+  const dup = w.rhComputeApproverNotificationState({ absensi: [{}] }, new Date('2026-12-06T04:00:00Z'), at10.todayWib);
+  assert.equal(dup.shouldNotify, false);
+
+  assert.ok(sw.includes("data.type === 'SET_APP_BADGE'"));
+  assert.ok(sw.includes("addEventListener('periodicsync'"));
+  assert.ok(html.includes('setAppBadge'));
+});
+
+test('18. Full Backup & DB Migration UI covers full project without partial checkboxes and protects /api/migration/probe from SSRF', async () => {
+  assert.ok(html.includes('id="rkp-dbmigration"'));
+  assert.ok(html.includes('Database Saat Ini'));
+  assert.ok(html.includes('Target Supabase Baru'));
+  assert.ok(html.includes("api('verifyPinQuick'"));
+  assert.ok(!html.includes('data-mig-select-table'));
+
+  const gsCode = w.rhBuildAppsScriptBackupCode({ sourceUrl: 'https://qfnlnaaamgbdfpapalvc.supabase.co' });
+  assert.ok(gsCode.includes('runMidnightDeltaBackup'));
+  assert.ok(gsCode.includes("inTimezone('Asia/Jakarta')"));
+
+  const nbRaw = w.rhBuildColabMigrationNotebook({ sourceRef: 'qfnlnaaamgbdfpapalvc', targetRef: 'newprojref' });
+  const nb = JSON.parse(nbRaw);
+  assert.ok(Array.isArray(nb.cells) && nb.cells.length >= 5);
+  for (const b of ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments']) {
+    assert.ok(nbRaw.includes(b), `Colab notebook must migrate bucket ${b}`);
+  }
+  for (const fn of ['api', 'photo-retention-worker']) {
+    assert.ok(nbRaw.includes(fn), `Colab notebook must deploy Edge Function ${fn}`);
+  }
+
+  const { validateSupabaseOrigin, isValidSessionPoolerUri } = await import('../server.js');
+  assert.equal(validateSupabaseOrigin('http://169.254.169.254/latest/meta-data').ok, false);
+  assert.equal(validateSupabaseOrigin('http://localhost:54321').ok, false);
+  assert.equal(validateSupabaseOrigin('https://evil.com/supabase.co').ok, false);
+  assert.equal(validateSupabaseOrigin('https://qfnlnaaamgbdfpapalvc.supabase.co').ok, true);
+  assert.equal(isValidSessionPoolerUri('postgres://postgres.abc:pass@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres').isSessionPooler, true);
+  assert.ok(serverJs.includes("app.post('/api/migration/probe'"));
+});
+
+test('19. Reimbursement mobile & desktop screens omit unnecessary instructional clutter', () => {
+  assert.ok(!html.includes('id="rhReimbursementOverNote"'));
+  assert.ok(!html.includes('fallbackHint'));
+  assert.ok(!html.includes('Anda belum memiliki pengajuan yang bisa dibatalkan'));
+});
+
 
 
 

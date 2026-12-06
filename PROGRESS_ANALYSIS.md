@@ -878,3 +878,98 @@ Hasil pembacaan mendalam seluruh modul di `/index.html`, `/sw.js`, dan `/tests/p
      - Mengubah tooltip marker Checkpoint menjadi permanen (`permanent: true`, `rk-checkpoint-map-label`) di atas jarum dengan format 2 baris: nama karyawan di atas (mis. `Citra Devi Afrinal`) dan `Checkpoint <urutan>` tepat di bawahnya (`Checkpoint 1`), serta melengkapi warna titik legenda biru/merah.
   2. **`/tests/pure-logic.test.mjs`**: Menambahkan Test #10 untuk memverifikasi SVG jarum merah `25x41` dan format label 2 baris `Nama` -> `Checkpoint 1`.
 
+
+---
+
+## Segmen AB — Audit Menyeluruh Prompt 1 & Prompt 2 serta Inventaris Perubahan Database/Fungsi
+
+**Tanggal Audit**: `2026-12-06`
+**Konteks**: Evaluasi kesesuaian implementasi terhadap seluruh poin Prompt 1 (1–9) dan Prompt 2 (1–6), serta perbandingan `database/Schema/database/schema.sql` terhadap migrasi `20261204`, `20261205`, dan `20261206`.
+
+### 1. Inventaris Perubahan Database & Fungsi SQL (`schema.sql` vs `20261204`–`20261206`)
+
+1. **`20261204_reports_admin_permissions_and_checkpoints.sql`** (mengubah & menambah):
+   - Normalisasi area presensi & sakit dinas luar: `Area lainnya` -> `Area Lain`, `Surabaya & Sekitarnya` -> `Area Sekitar`; memperbaiki trigger `submit_dayoff_attendance_with_photo` dan referensi kolom `k.approval_line_id` + tabel `hris_feature_migrations`.
+   - Fungsi baru pembatalan berjenjang Time Off & Reimbursement:
+     - `rh_cancel_cuti_request`, `rh_request_cuti_cancellation`, `rh_process_cuti_cancellation`
+     - `rh_cancel_reimbursement_request`, `rh_request_reimbursement_cancellation`, `rh_process_reimbursement_cancellation`
+     - `rh_get_pending_cancellation_approvals`
+   - Tabel & RPC Checkpoint Sales: `public.sales_checkpoints`, `rh_submit_checkpoint`, `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`.
+2. **`20261205_full_sync_formulas_areas_deactivation_and_manage.sql`** (mengubah & menambah):
+   - Menyelaraskan check constraint `absensi_area_check` & `pengajuan_cuti_sakit_dinas_luar_check`, menghapus trigger duplikat `aaa_rh_normalize_absensi_area_trg`, dan memindahkan fungsi normalisasi `rh_normalize_absensi_area`, `hris_validate_outside_location_attendance`, `hris_reholz_attendance_incentive_guard` sebelum backfill.
+   - Memperbarui `submit_dayoff_attendance_with_photo`, `submit_cuti`, `admin_get_attendance_history`, `hr_save_attendance_adjustment` (membolehkan adjustment hari ini WIB & parameter area/mode/status/catatan).
+   - Memperbarui sinkronisasi laporan & insentif: `hr_get_attendance_summary` (perbaikan `event_area` guard `outside_location IS TRUE`), `hr_get_attendance_monitoring`, `hris_incentive_calculate` (`HYBRID`/`WFA` dikecualikan dari `meal` & `transport`, `Area Sekitar` dihitung kantor), `hr_get_incentive_employee_recap`, `hr_save_incentive_formula`.
+   - Menambah kolom nonaktif di `karyawan` (`deactivated_at`, `deactivation_reason`, `deactivation_category`, `deactivation_note`) serta memperbarui `hr_deactivate_karyawan`, `hr_reactivate_karyawan`, `hr_get_employee_directory`, `hr_get_employee_directory_summary`.
+   - Menambah RPC Manajemen Data & hapus checkpoint: `rh_admin_get_attendance_range`, `rh_admin_get_timeoff_range`, `rh_admin_get_reimbursement_range`, `rh_admin_delete_sales_checkpoint`, `rh_admin_delete_sales_checkpoints_range`, dan memperbarui `hr_get_dashboard_panels`.
+3. **`20261206_checkpoint_daily_reset.sql`** (mengubah):
+   - Mengubah penomoran `sales_checkpoints.sequence_no` menjadi reset harian per `employee_id` per hari kalender WIB (`AT TIME ZONE 'Asia/Jakarta'`) dengan `pg_advisory_xact_lock`, dan memperbarui `rh_submit_checkpoint`, `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`, `hr_get_dashboard_panels`.
+
+### 2. Hasil Audit Poin Prompt 1 & Prompt 2
+
+| Poin | Status Awal | Temuan Detail & Akar Masalah |
+|---|---|---|
+| **P1.1** Modal edit karyawan desktop (`#rkEmpEditShade`) | **Belum tuntas** | 1) Backdrop `click` langsung menutup modal bila drag-seleksi teks berakhir di luar kartu (tidak ada guard `pointerdown`). 2) `Nama Lengkap`, `Peran Sistem` (`role`), dan pembaruan cache detail tidak tersambung penuh karena `empSaveEditor` mode edit hanya memanggil `hr_update_employee_profile` (yang tidak memiliki parameter `p_nama` / `p_role`), bukan turut memanggil `hr_update_karyawan` & invalidasi `detailExtraByNik`. 3) Field `Departemen`, `Level Jabatan`, `Jabatan`, `Kode Jabatan`, `Golongan`, `Kelas`, `Pendidikan`, `Agama`, `Status Pernikahan`, `Nama Bank` masih `<input type="text">` biasa tanpa dropdown pilihan kanonik + daftar nilai unik existing. |
+| **P1.2** Checkpoint transport & pembatalan | **Belum tuntas** | `#cpTransportMode`, `clearForm()`, `rhSyncPendingLocalCheckpoints()`, `api('submitCheckpoint')`, `rhNormalizeCheckpointRow()`, dan `20261206` masih memakai default `'Mobil'` alih-alih `'Pilih...'` (`''`). Belum ada alur pembatalan langsung maupun pengajuan pembatalan setelah disetujui (seperti Time Off) di mobile, desktop `Sales`, antrean approval, maupun SQL `sales_checkpoints`. |
+| **P1.3** Penghapusan foto backend (`photo-retention-worker`) | **Belum aktif otomatis (butuh konfirmasi user)** | Logika sudah ada di `schema.sql` (`retention_list_candidates`, `retention_mark_deleted`) dan Edge Function `photo-retention-worker` (aktif & `verify_jwt: true`, butuh header `x-retention-secret`), membersihkan objek bucket `evidence` setelah >24 jam sejak validasi tanpa menghapus baris `absensi`. Namun **belum ada jadwal `cron.schedule(...)`** di SQL untuk berjalan tengah malam WIB. Sesuai instruksi, wajib konfirmasi user sebelum mengaktifkan penghapusan otomatis. |
+| **P1.4** Notifikasi approver PWA jam 10:00 + angka badge ikon | **Belum ada** | Belum ada penjadwalan pengingat harian 10:00 WIB untuk approver dan belum ada sinkronisasi `navigator.setAppBadge()` / `sw.js` untuk angka badge pada ikon aplikasi PWA. |
+| **P1.5** Format 24 jam di Manajemen Data | **Belum tuntas** | Tabel `#rkp-manage` mayoritas `HH:mm`, tetapi `<input id="rkAdjustTime" type="time">` masih menampilkan `AM/PM` pada locale browser tertentu dan `rhFormatCheckpointDateTime()` belum men-pad 2 digit jam (`getUTCHours()`). |
+| **P1.6 + P2.2 + P2.4** Backup, Restore & Migrasi Database | **Belum ada** | UI migrasi database, 2 kartu DB (`Database Saat Ini` vs `Target Supabase Baru`), masking secret dengan pembuka PIN (`login_pin`), login Google + Google Drive sync & log backup, endpoint `Test Ringan` server-side tanpa merusak, generator Apps Script (`00:00 WIB` incremental delta) & Google Colab (`pg_dump`/`pg_restore` + `rclone` Storage + Supabase CLI Edge Functions), serta konfirmasi bahwa **PAT Supabase & Session Pooler memang diperlukan**. |
+| **P1.7 + P1.8 + P2.6** UI Clean & bersihkan panduan tidak perlu | **Sebagian** | Masih terdapat banner/teks panduan `#rhReimbursementOverNote`, `fallbackHint`, teks instruksi tambahan pada error Reimbursement, serta pesan `optNote` `"Hubungi administrator"` di Settings/dashboard. |
+| **P2.1** Sering muncul `"Terjadi kendala. Muat ulang halaman atau hubungi administrator."` | **Belum tuntas** | Listener global `error` dan `unhandledrejection` memicu `rhGlobalErrorToast()` untuk setiap error (termasuk noise `ResizeObserver`, Script error tile peta eksternal, abort/offline) dengan kalimat generik, serta beberapa catch block (`locModal`, `locDelete`, `aprAct`, `paintAttToday`, `empSaveEditor`, `optNote`) masih memakai kalimat `"Terjadi kendala..."` / `"Hubungi administrator."`. |
+| **P1.9 + P2.3 + P2.5** Progress, test menyeluruh & penjelasan | **Berjalan** | Segmen ini mencatat audit lengkap; perbaikan, test, build/lint, dan verifikasi live dilanjutkan pada segmen berikutnya. |
+
+### 3. Rencana Eksekusi Perbaikan
+1. Membuat `/database/migrations/20261207_employee_sync_and_checkpoint_cancellations.sql` (mendukung kolom approval/cancellation pada `sales_checkpoints` + RPC baru & `rh_save_employee_profile`, **belum** mengaktifkan `cron` penghapusan foto hingga dikonfirmasi user).
+2. Memperbarui `/server.js` dengan endpoint non-destruktif `/api/migration/probe` (validasi SSRF ketat ke domain Supabase).
+3. Memperbarui `/sw.js` (`v96-hris-audit-fixes`) untuk Badging API, pengecekan pengingat approver, dan klik notifikasi ke antrean approval.
+4. Memperbarui `/index.html` untuk **P1.1, P1.2, P1.4, P1.5, P1.6/P2.2/P2.4 (tahap non-OAuth + UI migrasi), P1.7/P1.8/P2.6, P2.1**, dan menyiapkan integrasi Google Drive setelah konfirmasi user via OAuth.
+5. Menjalankan unit test, pengecekan sintaks, dan jeda konfirmasi untuk izin Google Drive & konfirmasi aktivasi auto-delete foto tengah malam (**P1.3**).
+
+
+---
+
+## Segmen AC — Eksekusi Perbaikan Menyeluruh Prompt 1 & Prompt 2 (`v14.18.0-hris-audit-fixes` / `sw.js v96`)
+
+**Tanggal Eksekusi**: `2026-12-06`
+**Status Verifikasi**: 19/19 unit test (`tests/pure-logic.test.mjs`) **LULUS**, `sw.js` + 6 inline script `index.html` lolos uji sintaks (`vm.Script`), dan endpoint `POST /api/migration/probe` lolos uji SSRF & format Pooler. Menunggu konfirmasi user untuk: (a) izin **Google Drive OAuth**, dan (b) konfirmasi aktivasi jadwal penghapusan otomatis foto bucket `evidence` tengah malam WIB (**P1.3**).
+
+### 1. Ringkasan Perubahan Kode & Migrasi yang Diterapkan
+
+1. **P1.1 — Modal Profil & Edit Karyawan Desktop (`/index.html` + `database/migrations/20261207_employee_sync_and_checkpoint_cancellations.sql`)**:
+   - Memasang guard `pointerdown` (`downOnBackdrop`) pada `#rkEmpProfileShade` dan `#rkEmpEditShade` agar blok/seleksi teks yang terseret keluar kartu tidak menutup popup modal secara tidak sengaja.
+   - Membuat RPC atomik `public.rh_save_employee_profile(...)` untuk memperbarui seluruh kolom profil karyawan termasuk `nama`, `role`, `department`, `branch`, `job_level`, `job_position`, `job_code`, `grade`, `class`, `employment_status`, `approval_line_id`, tanggal kontrak/mutasi, serta seluruh data pribadi dan perbankan secara sinkron.
+   - Menghubungkan `edRole` (`Peran Sistem`) pada mode edit Superadmin di `#rkEmpEditShade`, memanggil `hrSaveEmployeeProfile` (dengan fallback `hrUpdateKaryawan` + `hrUpdateEmployeeProfile`), menghapus cache `empUI.detailExtraByNik[nik]` & `detailExtraLoadedByNik[nik]`, dan menyegarkan modal detail otomatis bila masih terbuka.
+   - Mengonversi 10 field profil (`Departemen`, `Level Jabatan`, `Jabatan`, `Kode Jabatan`, `Golongan`, `Kelas`, `Pendidikan`, `Agama`, `Status Pernikahan`, `Nama Bank`) ke dropdown pintar (`empComboSelect`, `rhEmpComboOptions`, `rhEmpComboValue`) berisi daftar kanonik + nilai unik karyawan existing + opsi `+ Lainnya (ketik manual)...`.
+
+2. **P1.2 — Checkpoint Sales: Default `Pilih...` & Alur Pembatalan (`/index.html` + `20261207`)**:
+   - Mengubah default `#cpTransportMode` di UI, `clearForm()`, `rhNormalizeCheckpointRow()`, `api('submitCheckpoint')`, `rhSyncPendingLocalCheckpoints()`, dan SQL `rh_submit_checkpoint()` menjadi **`Pilih...` (`""`)** dan mewajibkan pilihan eksplisit `'Mobil'`, `'Motor'`, atau `'Umum'` (tidak lagi default `'Mobil'`).
+   - Menambahkan kolom approval & pembatalan pada `public.sales_checkpoints` (`status`, `status_atasan`, `status_hr`, `atasan_id`, `atasan_by`, `atasan_at`, `atasan_note`, `hr_by`, `hr_at`, `hr_note`, `cancel_status`, `cancel_reason`, `cancel_requested_at`, `cancel_atasan_*`, `cancel_hr_*`, `cancelled_at`) dengan backfill baris lama ke `'DISETUJUI'`.
+   - Menambahkan RPC `rh_cancel_checkpoint_request` (batal langsung saat belum disetujui final), `rh_request_checkpoint_cancellation` (pengajuan batal dengan alasan ≥ 3 karakter saat sudah disetujui -> Atasan -> Superadmin), `rh_process_checkpoint_approval`, `rh_process_checkpoint_cancellation`, dan `rh_get_pending_checkpoint_approvals`, serta menyambungkannya ke UI Mobile (`s-checkpoint`, `s-inbox`, `s-appr`), Desktop (`#rkp-sales`, kolom `Status` XLSX, `my-approvals`, `#rkNotifPanel`), dan pengecualian baris `DIBATALKAN` dari penomoran harian & saran `Start dari`.
+
+3. **P1.3 — Retensi & Penghapusan Foto Backend (`photo-retention-worker`)**:
+   - Memverifikasi fungsi SQL `retention_list_candidates` dan `retention_mark_deleted` di `database/Schema/database/schema.sql` serta Edge Function `photo-retention-worker`: hanya menghapus objek file di bucket `evidence` setelah >24 jam sejak presensi divalidasi (`absensi` dan kolom log tetap aman).
+   - Jadwal otomatis tengah malam WIB (`pg_cron`) **belum diaktifkan** sesuai instruksi agar dikonfirmasi user terlebih dahulu.
+
+4. **P1.4 — Notifikasi Approver PWA Jam 10:00 WIB & Angka Badge (`/index.html` + `/sw.js`)**:
+   - Menambahkan sinkronisasi badge ikon PWA melalui `navigator.setAppBadge` / `clearAppBadge`, IndexedDB + `SET_APP_BADGE` di `sw.js v96`, dan prefiks judul `(N) ReHolz HRIS`.
+   - Menambahkan pengecekan harian jam **10:00 WIB** (`rhComputeApproverNotificationState`, `APPROVER_REMINDER_CHECK`, `periodicsync` `reholz-approver-10wib`), serta `#rkNotifReminderBar` (toggle + tombol tes notifikasi) dan navigasi klik notifikasi (`./?open=approvals` -> `REHOLZ_OPEN_APPROVALS`).
+
+5. **P1.5 — Format 24 Jam di Manajemen Data (`/index.html`)**:
+   - Mengganti `<input type="time" id="rkAdjustTime">` dengan pemilih dropdown 24 jam penuh (`#rkAdjustHour` `00..23` + `#rkAdjustMinute` `00..59`), menambah `rhFormatTime24()`, dan memastikan `rhFormatCheckpointDateTime()` mem-padding 2 digit jam (`HH:mm:ss`).
+
+6. **P1.6 + P2.2 + P2.4 — Migrasi Database & Full Backup (`#rkp-dbmigration` + `/server.js` + Apps Script + Colab)**:
+   - Membuat halaman Superadmin `#rkp-dbmigration` yang bersih dengan 2 kartu sejajar (**Database Saat Ini** dan **Target Supabase Baru**), tanpa centang parsial karena cakupan selalu utuh (**Postgres + Auth + 4 Bucket Storage `absensi-foto`, `fotoreholz`, `evidence`, `allowance-attachments` + 2 Edge Functions `api`, `photo-retention-worker`**).
+   - Membungkus seluruh secret dengan input masked + tombol mata (`👁`) yang wajib verifikasi PIN (`verifyPinQuick`) sebelum dibuka/diubah.
+   - Menambahkan endpoint server-side non-destruktif `POST /api/migration/probe` (`server.js`) dengan validasi SSRF ketat (`https://*.supabase.co`, menolak IP lokal/metadata/skema non-HTTPS) untuk **Test Ringan Sumber/Target** (REST tabel/RPC, Storage buckets, Management API Edge Functions via PAT, dan validasi format URI Session Pooler `:5432`).
+   - Menyediakan unduhan generator skrip **Apps Script (`00:00 WIB` incremental delta backup -> Google Drive)** dan **Google Colab (`.ipynb`: `pg_dump`/`pg_restore` + `rclone` + Supabase CLI)**, serta kotak **Log Backup & Uji Migrasi** lokal.
+
+7. **P1.7 + P1.8 + P2.1 + P2.6 — UI Clean & Penghapusan Toast Error Mengganggu (`/index.html`)**:
+   - Menambahkan filter global `rhShouldNotifyGlobalError()` agar noise `ResizeObserver`, `AbortError`, `Failed to fetch`, dan `Script error.` lintas origin (tile peta/CDN) tidak lagi memunculkan toast `"Terjadi kendala. Muat ulang halaman atau hubungi administrator."`.
+   - Menghapus `#rhReimbursementOverNote`, `fallbackHint`, instruksi tambahan berlebih pada form/error Reimbursement, serta membersihkan sisa frasa `"Hubungi administrator"` di UI.
+
+### 2. Daftar Lengkap Perubahan Database & Fungsi (`schema.sql` vs `20261204`–`20261207`)
+
+- **`20261204_reports_admin_permissions_and_checkpoints.sql`**: `rh_normalize_absensi_area`, `submit_dayoff_attendance_with_photo`, tabel `hris_feature_migrations`, `sales_checkpoints`, fungsi cancel Time Off & Reimbursement (`rh_cancel_*`, `rh_request_*_cancellation`, `rh_process_*_cancellation`, `rh_get_pending_cancellation_approvals`), serta `rh_submit_checkpoint`, `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`.
+- **`20261205_full_sync_formulas_areas_deactivation_and_manage.sql`**: `hris_validate_outside_location_attendance`, `hris_reholz_attendance_incentive_guard`, `submit_cuti`, `admin_get_attendance_history`, `hr_save_attendance_adjustment`, `hr_get_attendance_summary`, `hr_get_attendance_monitoring`, `hris_incentive_calculate`, `hr_get_incentive_employee_recap`, `hr_save_incentive_formula`, kolom nonaktif `karyawan` + `hr_deactivate_karyawan` / `hr_reactivate_karyawan` / `hr_get_employee_directory*`, `rh_admin_get_*_range`, `rh_admin_delete_sales_checkpoint*`, `hr_get_dashboard_panels`.
+- **`20261206_checkpoint_daily_reset.sql`**: Reset penomoran harian `sales_checkpoints.sequence_no` per karyawan per hari kalender WIB + pembaruan `rh_submit_checkpoint`, `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`, `hr_get_dashboard_panels`.
+- **`20261207_employee_sync_and_checkpoint_cancellations.sql`** *(baru dibuat, siap dijalankan di Supabase SQL Editor)*: `rh_save_employee_profile`, penambahan kolom approval/pembatalan pada `sales_checkpoints`, helper `rh_cp_is_actor_delegate_or_mgr`, `rh_cancel_checkpoint_request`, `rh_request_checkpoint_cancellation`, `rh_process_checkpoint_approval`, `rh_process_checkpoint_cancellation`, `rh_get_pending_checkpoint_approvals`, serta pembaruan `rh_submit_checkpoint` (validasi transport wajib pilih), `rh_get_my_checkpoints`, `rh_get_sales_checkpoints`, dan `hr_get_dashboard_panels`.

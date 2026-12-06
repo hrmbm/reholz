@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="id"><head>
-<meta name="reholz-release" content="v14.17.0-hris-full-sync">
+<meta name="reholz-release" content="v14.18.0-hris-audit-fixes">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://unpkg.com" crossorigin="">
@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/pwa-192x192.png">
-<meta name="app-release" content="v14.17.0-hris-full-sync">
+<meta name="app-release" content="v14.18.0-hris-audit-fixes">
 <title>ReHolz HRIS</title>
 <meta name="description" content="Portal sistem terintegrasi untuk mengelola data karyawan ReHolz.">
 <meta property="og:title" content="ReHolz HRIS">
@@ -3640,6 +3640,7 @@ window.__APP_PREPARING_ASSETS = true;
       <div class="cp-field">
         <label for="cpTransportMode">Mode Transport <b style="color:#B42318">*</b></label>
         <select id="cpTransportMode">
+          <option value="" selected>Pilih...</option>
           <option value="Mobil">Mobil</option>
           <option value="Motor">Motor</option>
           <option value="Umum">Umum</option>
@@ -4368,9 +4369,13 @@ window.__APP_PREPARING_ASSETS = true;
 <script type="module">
 var SUPABASE_URL = 'https://qfnlnaaamgbdfpapalvc.supabase.co';
 var SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFmbmxuYWFhbWdiZGZwYXBhbHZjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1NTA4NjQsImV4cCI6MjExMTEyNjg2NH0.Lv1G6JWnllMwKNoSeBXP9wToU_fkdt4Q-WKnOet0_Mc';
+if (typeof window !== 'undefined') {
+  window.SUPABASE_URL = SUPABASE_URL;
+  window.SUPABASE_ANON_KEY = SUPABASE_ANON_KEY;
+}
 var APP_VERSION = '6.9-REHOLZ-REIMBURSEMENT-REALIZATION-APPROVAL-SDR'; // Kept in sync with existing app-version RPC to avoid forced reload loops.
-var RH_HTML_RELEASE = 'v14.17.0-hris-full-sync';
-var RH_DISPLAY_VERSION = 'v14.17.0';
+var RH_HTML_RELEASE = 'v14.18.0-hris-audit-fixes';
+var RH_DISPLAY_VERSION = 'v14.18.0';
 var RH_RELEASE_STORAGE_KEY = 'reh_html_release_seen';
 var RH_RELEASE_UPGRADE_ACTIVE = false;
 var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
@@ -5080,7 +5085,7 @@ function rhReadTtlForFnPure(fnName, defaultTtl) {
   if (/^(get_my_pending_requests|hr_get_pending_approval_tracking|hr_get_pending_reimbursement_tracking|hr_get_attendance_monitoring|hr_get_employee_attendance_history|get_team_activity|get_sisa_cuti|get_face_registration_progress)$/.test(name)) {
     return 60000;
   }
-  if (/^(hr_get_dashboard_panels|hr_attendance_today|hr_attendance_week|hr_leave_yearly_stats|hr_get_leave_list_v2|hr_get_my_attendance_dayoff_context|hr_attendance_summary|get_pending_approvals|hr_get_pending_reimbursement_approvals|hr_get_my_reimbursement_balance|rh_get_sales_checkpoints|rh_get_my_checkpoints)$/.test(name)) {
+  if (/^(hr_get_dashboard_panels|hr_attendance_today|hr_attendance_week|hr_leave_yearly_stats|hr_get_leave_list_v2|hr_get_my_attendance_dayoff_context|hr_attendance_summary|get_pending_approvals|hr_get_pending_reimbursement_approvals|hr_get_my_reimbursement_balance|rh_get_sales_checkpoints|rh_get_my_checkpoints|rh_get_pending_checkpoint_approvals)$/.test(name)) {
     return 45000;
   }
   if (/^(bootstrap|get_status_hari_ini|get_my_profile|hr_get_activity_log|admin_get_attendance_history|admin_get_timeoff_records|admin_get_reimbursement_records)$/.test(name)) {
@@ -6050,6 +6055,27 @@ function rhCanActApprovalWithDelegation(kind, row, user, rules, employeesList, t
     if (mgrStatus === 'PENDING' && canActManagerRole && matchesManager(cutiMgr)) return true;
     return isSuperEffective && /^(DISETUJUI|APPROVED)$/.test(mgrStatus) && hrStatus === 'PENDING';
   }
+  if (normKind === 'checkpoint') {
+    var cpStatus = String(row.status || row.approval_status || '').trim().toUpperCase();
+    var cpMgr = '';
+    ['atasanId', 'atasan_id', 'approvalLineId', 'approval_line_id', 'managerEmployeeId', 'manager_employee_id'].some(function (k) {
+      var v = row[k];
+      if (v !== undefined && v !== null && String(v).trim()) { cpMgr = String(v).trim().toUpperCase(); return true; }
+      return false;
+    });
+    if (!cpMgr && requester && Array.isArray(employeesList)) {
+      var reqCpEmp = employeesList.find(function (e) {
+        return e && String(e.nik || e.employee_id || e.employeeId || '').trim().toUpperCase() === requester;
+      });
+      if (reqCpEmp) cpMgr = String(reqCpEmp.atasanId || reqCpEmp.approvalLineId || reqCpEmp.approval_line_id || '').trim().toUpperCase();
+    }
+    if (cancelSt === 'PENDING_ATASAN') return canActManagerRole && matchesManager(cpMgr);
+    if (cancelSt === 'PENDING_HR') return isSuperEffective;
+    if (cpStatus === 'DIBATALKAN' || cpStatus === 'CANCELLED') return false;
+    if (cpStatus === 'PENDING_ATASAN') return canActManagerRole && matchesManager(cpMgr);
+    if (cpStatus === 'PENDING_HR') return isSuperEffective;
+    return false;
+  }
   var attStatus = String(row.statusApproval || row.status_approval || '').trim().toUpperCase();
   var attKeys = ['atasanId', 'atasan_id', 'managerEmployeeId', 'manager_employee_id', 'approvalLineId', 'approval_line_id'];
   var attMgr = '';
@@ -6292,6 +6318,48 @@ function rhCanRequestCancelReimbursement(row, actorNik) {
   if (c.isCancelled || c.isCancelPending) return false;
   var st = String(row.status || row.final_status || row.approval_status || '').trim().toUpperCase();
   return st === 'DISETUJUI' || st === 'APPROVED';
+}
+
+function rhCanDirectCancelCheckpoint(row, actorNik) {
+  if (!row || typeof row !== 'object') return false;
+  var actor = String(actorNik || '').trim().toUpperCase();
+  var owner = String(row.employeeId || row.employee_id || row.nik || '').trim().toUpperCase();
+  if (!actor || (owner && actor !== owner)) return false;
+  if (row._isLocalPending || row._localOnly || /^local_cp_/i.test(String(row.id || ''))) return true;
+  var c = rhNormalizeCancelState(row);
+  if (c.isCancelled || c.isCancelPending) return false;
+  var st = String(row.status || 'PENDING_ATASAN').trim().toUpperCase();
+  if (/DIBATALKAN|CANCELLED|DITOLAK|REJECTED/.test(st)) return false;
+  return st !== 'DISETUJUI' && st !== 'APPROVED';
+}
+
+function rhCanRequestCancelCheckpoint(row, actorNik) {
+  if (!row || typeof row !== 'object') return false;
+  var actor = String(actorNik || '').trim().toUpperCase();
+  var owner = String(row.employeeId || row.employee_id || row.nik || '').trim().toUpperCase();
+  if (!actor || (owner && actor !== owner)) return false;
+  if (row._isLocalPending || row._localOnly || /^local_cp_/i.test(String(row.id || ''))) return false;
+  var c = rhNormalizeCancelState(row);
+  if (c.isCancelled || c.isCancelPending) return false;
+  var st = String(row.status || '').trim().toUpperCase();
+  return st === 'DISETUJUI' || st === 'APPROVED';
+}
+
+function rhCheckpointStatusPresentation(row) {
+  row = row || {};
+  if (row._isLocalPending || row._localOnly || /^local_cp_/i.test(String(row.id || ''))) {
+    return { tone: 'warn', text: 'Menunggu Sinkron Lokal', code: 'LOKAL' };
+  }
+  var cs = rhNormalizeCancelState(row);
+  if (cs.isCancelled) return { tone: 'info', text: 'Dibatalkan', code: 'DIBATALKAN' };
+  if (cs.isCancelPendingHr) return { tone: 'warn', text: 'Batal · Menunggu Superadmin', code: 'CANCEL_HR' };
+  if (cs.isCancelPending) return { tone: 'warn', text: 'Batal · Menunggu Atasan', code: 'CANCEL_ATASAN' };
+  var st = String(row.status || 'DISETUJUI').trim().toUpperCase();
+  if (st === 'PENDING_ATASAN') return { tone: 'warn', text: 'Menunggu Atasan', code: st };
+  if (st === 'PENDING_HR') return { tone: 'warn', text: 'Menunggu Superadmin', code: st };
+  if (/DITOLAK|REJECTED/.test(st)) return { tone: 'no', text: st === 'DITOLAK_HR' ? 'Ditolak Superadmin' : 'Ditolak Atasan', code: st };
+  if (/DIBATALKAN|CANCELLED/.test(st)) return { tone: 'info', text: 'Dibatalkan', code: 'DIBATALKAN' };
+  return { tone: 'ok', text: 'Disetujui', code: 'DISETUJUI' };
 }
 
 function rhGroupAttendanceHistoryByDate(records) {
@@ -7399,7 +7467,7 @@ function rhFormatCheckpointDateTime(ts) {
   if (isNaN(d.getTime())) return String(ts);
   var jkt = new Date(d.getTime() + 7 * 3600000);
   return (jkt.getUTCMonth() + 1) + '/' + jkt.getUTCDate() + '/' + jkt.getUTCFullYear() + ' ' +
-    jkt.getUTCHours() + ':' + String(jkt.getUTCMinutes()).padStart(2, '0') + ':' + String(jkt.getUTCSeconds()).padStart(2, '0');
+    String(jkt.getUTCHours()).padStart(2, '0') + ':' + String(jkt.getUTCMinutes()).padStart(2, '0') + ':' + String(jkt.getUTCSeconds()).padStart(2, '0');
 }
 
 function rhFormatCoordPair(lat, lon) {
@@ -7429,8 +7497,10 @@ function rhNormalizeCheckpointRow(row, index) {
     ? explicitDate
     : (ts ? rhJakartaDateIsoFromValue(ts) : '');
   var coordStr = String(row.arrived_coord || row.arrivedCoord || '').trim() || (hasCoord ? rhFormatCoordPair(lat, lon) : '');
-  var modeRaw = String(row.transport_mode || row.transportMode || 'Mobil').trim();
-  var mode = /^motor$/i.test(modeRaw) ? 'Motor' : (/^umum/i.test(modeRaw) ? 'Umum' : 'Mobil');
+  var modeRaw = String(row.transport_mode != null ? row.transport_mode : (row.transportMode != null ? row.transportMode : '')).trim();
+  var mode = /^motor$/i.test(modeRaw) ? 'Motor' : (/^umum/i.test(modeRaw) ? 'Umum' : (/^mobil$/i.test(modeRaw) ? 'Mobil' : (/^pilih/i.test(modeRaw) ? '' : modeRaw)));
+  var stRaw = String(row.status || 'DISETUJUI').trim().toUpperCase();
+  var cancelSt = String(row.cancel_status || row.cancelStatus || '').trim().toUpperCase();
   return {
     id: String(row.id || ''),
     sequenceNo: Number.isFinite(Number(seq)) ? Number(seq) : (Number(index || 0) + 1),
@@ -7451,6 +7521,15 @@ function rhNormalizeCheckpointRow(row, index) {
     companyFirm: String(row.company_firm || row.companyFirm || row.firma || '').trim(),
     picClient: String(row.pic_client || row.picClient || '').trim(),
     phone: String(row.phone || row.no_telepon || row.no_telfon || '').trim(),
+    status: stRaw,
+    statusAtasan: String(row.status_atasan || row.statusAtasan || '').trim().toUpperCase(),
+    statusHR: String(row.status_hr || row.statusHR || '').trim().toUpperCase(),
+    cancelStatus: cancelSt,
+    cancel_status: cancelSt,
+    cancelReason: String(row.cancel_reason || row.cancelReason || '').trim(),
+    atasanId: String(row.atasan_id || row.atasanId || row.approval_line_id || row.approvalLineId || '').trim(),
+    atasanNote: String(row.atasan_note || row.atasanNote || '').trim(),
+    hrNote: String(row.hr_note || row.hrNote || '').trim(),
     _isLocalPending: !!(row._isLocalPending || row._localOnly || /^local_cp_/i.test(String(row.id || '')))
   };
 }
@@ -7470,10 +7549,16 @@ function rhAssignDailyCheckpointNumbers(rows) {
   var list = (Array.isArray(rows) ? rows : []).map(function (r, idx) {
     var norm = rhNormalizeCheckpointRow(r, idx);
     var tsMs = norm.timestamp ? new Date(norm.timestamp).getTime() : 0;
-    return { norm: norm, idx: idx, tsMs: Number.isFinite(tsMs) ? tsMs : 0 };
+    var isCancelled = norm.status === 'DIBATALKAN' || norm.cancelStatus === 'DISETUJUI';
+    return { norm: norm, idx: idx, tsMs: Number.isFinite(tsMs) ? tsMs : 0, isCancelled: isCancelled };
   });
   var groups = Object.create(null);
   list.forEach(function (item) {
+    if (item.isCancelled) {
+      item.norm.sequenceNo = 0;
+      item.norm.nomor = '—';
+      return;
+    }
     var empKey = String(item.norm.employeeId || item.norm.employeeName || 'SALES').trim().toUpperCase();
     var dayKey = String(item.norm.dateIso || 'NODATE').trim();
     var k = empKey + '|' + dayKey;
@@ -7629,6 +7714,8 @@ function rhResolveNextCheckpointStartFrom(rows, dateIso) {
     var norm = rhNormalizeCheckpointRow(r, idx);
     var ts = norm.timestamp ? new Date(norm.timestamp).getTime() : 0;
     return { norm: norm, ts: Number.isFinite(ts) ? ts : 0, idx: idx };
+  }).filter(function (item) {
+    return item.norm.status !== 'DIBATALKAN' && item.norm.cancelStatus !== 'DISETUJUI';
   });
   if (!list.length) return '';
   list.sort(function (a, b) {
@@ -7836,6 +7923,336 @@ window.rhComputeManageSelectionState = rhComputeManageSelectionState;
 window.rhCheckpointMapPinHtml = rhCheckpointMapPinHtml;
 window.rhFormatCheckpointMapTooltip = rhFormatCheckpointMapTooltip;
 
+function rhFormatTime24(value) {
+  var s = String(value == null ? '' : value).trim();
+  if (!s) return '';
+  var ampm = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
+  if (ampm) {
+    var h = Number(ampm[1]);
+    var m = Number(ampm[2]);
+    var mer = ampm[4].toUpperCase();
+    if (mer === 'PM' && h < 12) h += 12;
+    if (mer === 'AM' && h === 12) h = 0;
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+    }
+  }
+  var plain = s.match(/^(\d{1,2}):(\d{2})/);
+  if (plain) {
+    var hh = Number(plain[1]);
+    var mm = Number(plain[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+    }
+  }
+  return s.slice(0, 5);
+}
+
+function rhShouldNotifyGlobalError(errorValue, evFilename) {
+  var msg = String(errorValue && errorValue.message ? errorValue.message : (errorValue || '')).trim();
+  if (!msg) return false;
+  if (/^(STALE|AbortError|Script error\.?)$/i.test(msg)) return false;
+  if (/ResizeObserver loop (limit exceeded|completed with undelivered notifications)/i.test(msg)) return false;
+  if (/Failed to fetch|NetworkError|Load failed|cancelled|aborted|The user aborted a request/i.test(msg)) return false;
+  var file = String(evFilename || (errorValue && errorValue.filename) || '').toLowerCase();
+  if (file && !/^(?:https?:\/\/localhost|https?:\/\/127\.0\.0\.1|\/|file:\/\/|$)/.test(file)) {
+    if (typeof window !== 'undefined' && window.location && window.location.origin && file.indexOf(String(window.location.origin).toLowerCase()) !== 0) {
+      return false;
+    }
+  }
+  if (/Non-Error promise rejection|Object Not Found Matching Id|hydrat/i.test(msg)) return false;
+  return true;
+}
+
+var RH_EMP_FIELD_DEFAULTS = {
+  department: ['Sales', 'Marketing', 'Engineering', 'Production', 'Warehouse & Logistics', 'Finance & Accounting', 'HR & GA', 'IT', 'Procurement', 'Operations', 'Customer Service'],
+  jobLevel: ['Staff', 'Senior Staff', 'Coordinator', 'Supervisor', 'Assistant Manager', 'Manager', 'Senior Manager', 'General Manager', 'Director', 'Intern'],
+  jobPosition: ['Sales Executive', 'Sales Representative', 'Account Executive', 'Marketing Executive', 'Admin', 'HR Staff', 'Finance Staff', 'Warehouse Staff', 'Driver', 'Technician', 'Supervisor', 'Project Manager', 'Manager'],
+  jobCode: ['STAFF', 'HYBRID', 'WFA', 'OB', 'PM', 'MGR'],
+  grade: ['1', '2', '3', '4', '5', '6', 'A', 'B', 'C', 'D', 'E'],
+  className: ['I', 'II', 'III', 'IV', '1', '2', '3', 'A', 'B', 'C'],
+  education: ['SD', 'SMP', 'SMA/SMK', 'D1', 'D2', 'D3', 'D4/S1', 'S2', 'S3'],
+  religion: ['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Konghucu', 'Lainnya'],
+  maritalStatus: ['Belum Menikah', 'Menikah', 'Cerai Hidup', 'Cerai Mati'],
+  bankName: ['BCA', 'Mandiri', 'BNI', 'BRI', 'CIMB Niaga', 'BSI', 'Danamon', 'Permata', 'BTN', 'OCBC NISP', 'Panin']
+};
+
+function rhEmpComboOptions(fieldKey, existingList, currentValue) {
+  var defaults = RH_EMP_FIELD_DEFAULTS[fieldKey] || [];
+  var propMap = {
+    department: ['department', 'organisasi'],
+    jobLevel: ['job_level', 'jobLevel', 'level'],
+    jobPosition: ['job_position', 'jobPosition', 'posisi'],
+    jobCode: ['jobCode', 'job_code'],
+    grade: ['grade'],
+    className: ['class', 'className', 'kelas'],
+    education: ['education', 'pendidikan'],
+    religion: ['religion', 'agama'],
+    maritalStatus: ['maritalStatus', 'marital_status'],
+    bankName: ['bankName', 'bank_name']
+  };
+  var keys = propMap[fieldKey] || [fieldKey];
+  var seen = Object.create(null);
+  var out = [];
+  function pushOpt(v) {
+    var clean = String(v == null ? '' : v).trim();
+    if (!clean || /^[-—]+$/.test(clean) || /^belum diisi$/i.test(clean)) return;
+    var low = clean.toLowerCase();
+    if (seen[low]) return;
+    seen[low] = true;
+    out.push(clean);
+  }
+  defaults.forEach(pushOpt);
+  (Array.isArray(existingList) ? existingList : []).forEach(function (emp) {
+    if (!emp || typeof emp !== 'object') return;
+    for (var i = 0; i < keys.length; i++) {
+      if (emp[keys[i]]) { pushOpt(emp[keys[i]]); break; }
+    }
+  });
+  pushOpt(currentValue);
+  return out;
+}
+
+function rhEmpComboValue(selectValue, customValue) {
+  var sv = String(selectValue == null ? '' : selectValue).trim();
+  if (sv === '__OTHER__') return String(customValue == null ? '' : customValue).trim();
+  return sv;
+}
+
+function rhComputeApproverNotificationState(queue, nowDate, lastShownDateIso) {
+  queue = queue || {};
+  var parsed = (nowDate && typeof nowDate.getTime === 'function')
+    ? new Date(nowDate.getTime())
+    : (nowDate ? new Date(nowDate) : new Date());
+  var now = isNaN(parsed.getTime()) ? new Date() : parsed;
+  var jkt = new Date(now.getTime() + 7 * 3600000);
+  var todayWib = jkt.toISOString().slice(0, 10);
+  var hourWib = jkt.getUTCHours();
+  var minuteWib = jkt.getUTCMinutes();
+  var absensi = Array.isArray(queue.absensi) ? queue.absensi.length : Number(queue.absensi || 0);
+  var cuti = Array.isArray(queue.cuti) ? queue.cuti.length : Number(queue.cuti || 0);
+  var reimbursement = Array.isArray(queue.reimbursement) ? queue.reimbursement.length : Number(queue.reimbursement || 0);
+  var checkpoints = Array.isArray(queue.checkpoints) ? queue.checkpoints.length : Number(queue.checkpoints || 0);
+  var totalPending = Math.max(0, absensi + cuti + reimbursement + checkpoints);
+  var past10Wib = (hourWib > 10) || (hourWib === 10 && minuteWib >= 0);
+  var shouldNotify = totalPending > 0 && past10Wib && String(lastShownDateIso || '') !== todayWib;
+  var parts = [];
+  if (absensi) parts.push(absensi + ' Presensi');
+  if (cuti) parts.push(cuti + ' Time Off');
+  if (reimbursement) parts.push(reimbursement + ' Reimbursement');
+  if (checkpoints) parts.push(checkpoints + ' Checkpoint');
+  return {
+    todayWib: todayWib,
+    hourWib: hourWib,
+    minuteWib: minuteWib,
+    totalPending: totalPending,
+    shouldNotify: shouldNotify,
+    title: totalPending > 0 ? ('ReHolz HRIS: ' + totalPending + ' Pengajuan Menunggu Persetujuan') : 'ReHolz HRIS',
+    body: parts.length ? ('Menunggu tindakan Anda: ' + parts.join(' · ')) : 'Tidak ada pengajuan menunggu persetujuan.'
+  };
+}
+
+function rhBuildAppsScriptBackupCode(cfg) {
+  cfg = cfg || {};
+  var srcUrl = String(cfg.sourceUrl || 'https://qfnlnaaamgbdfpapalvc.supabase.co').replace(/'/g, "\\'");
+  var tgtUrl = String(cfg.targetUrl || '').replace(/'/g, "\\'");
+  var driveFolderId = String(cfg.driveFolderId || '').replace(/'/g, "\\'");
+  return [
+    '/**',
+    ' * ReHolz HRIS — Backup Delta Harian Tengah Malam (00:00 WIB) ke Google Drive',
+    ' * Jalankan fungsi setupMidnightTrigger() sekali di Google Apps Script.',
+    ' * Simpan SOURCE_SERVICE_ROLE_KEY (dan opsional TARGET_SERVICE_ROLE_KEY) di Project Settings -> Script Properties.',
+    ' */',
+    "var SOURCE_SUPABASE_URL = '" + srcUrl + "';",
+    "var TARGET_SUPABASE_URL = '" + tgtUrl + "';",
+    "var DRIVE_FOLDER_ID = '" + driveFolderId + "';",
+    "var DELTA_TABLES = ['absensi', 'pengajuan_cuti', 'sales_checkpoints', 'reimbursement_requests', 'notifikasi', 'activity_logs'];",
+    "var MASTER_TABLES = ['karyawan', 'lokasi_kantor', 'rh_app_rules', 'master_cuti'];",
+    '',
+    'function setupMidnightTrigger() {',
+    '  ScriptApp.getProjectTriggers().forEach(function (t) {',
+    "    if (t.getHandlerFunction() === 'runMidnightDeltaBackup') ScriptApp.deleteTrigger(t);",
+    '  });',
+    "  ScriptApp.newTrigger('runMidnightDeltaBackup').timeBased().everyDays(1).atHour(0).nearMinute(5).inTimezone('Asia/Jakarta').create();",
+    '}',
+    '',
+    'function runMidnightDeltaBackup() {',
+    '  var props = PropertiesService.getScriptProperties();',
+    "  var key = props.getProperty('SOURCE_SERVICE_ROLE_KEY');",
+    "  if (!key) throw new Error('Set SOURCE_SERVICE_ROLE_KEY di Script Properties terlebih dahulu.');",
+    "  var lastSync = props.getProperty('LAST_BACKUP_ISO') || new Date(Date.now() - 26 * 3600000).toISOString();",
+    '  var nowIso = new Date().toISOString();',
+    '  var payload = { exportedAt: nowIso, since: lastSync, source: SOURCE_SUPABASE_URL, tables: {}, counts: {} };',
+    '  DELTA_TABLES.forEach(function (tbl) {',
+    '    var rows = fetchDeltaTable_(SOURCE_SUPABASE_URL, key, tbl, lastSync);',
+    '    payload.tables[tbl] = rows;',
+    '    payload.counts[tbl] = rows.length;',
+    '  });',
+    '  MASTER_TABLES.forEach(function (tbl) {',
+    '    var rows = fetchFullTable_(SOURCE_SUPABASE_URL, key, tbl);',
+    '    payload.tables[tbl] = rows;',
+    '    payload.counts[tbl] = rows.length;',
+    '  });',
+    '  var folder = DRIVE_FOLDER_ID ? DriveApp.getFolderById(DRIVE_FOLDER_ID) : DriveApp.getRootFolder();',
+    "  var stamp = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyyMMdd_HHmm');",
+    "  var fileName = 'reholz_delta_backup_' + stamp + '_WIB.json';",
+    "  var file = folder.createFile(fileName, JSON.stringify(payload, null, 2), MimeType.PLAIN_TEXT);",
+    "  var tgtKey = props.getProperty('TARGET_SERVICE_ROLE_KEY');",
+    '  if (TARGET_SUPABASE_URL && tgtKey) {',
+    '    syncDeltaToTarget_(TARGET_SUPABASE_URL, tgtKey, payload.tables);',
+    '  }',
+    "  props.setProperty('LAST_BACKUP_ISO', nowIso);",
+    '  return { ok: true, fileName: file.getName(), fileId: file.getId(), counts: payload.counts };',
+    '}',
+    '',
+    'function fetchDeltaTable_(baseUrl, key, table, sinceIso) {',
+    "  var url = baseUrl + '/rest/v1/' + table + '?select=*&or=(updated_at.gte.' + encodeURIComponent(sinceIso) + ',created_at.gte.' + encodeURIComponent(sinceIso) + ')&limit=5000';",
+    '  var resp = UrlFetchApp.fetch(url, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
+    '  if (resp.getResponseCode() >= 400) {',
+    "    var fallbackUrl = baseUrl + '/rest/v1/' + table + '?select=*&created_at=gte.' + encodeURIComponent(sinceIso) + '&limit=5000';",
+    '    resp = UrlFetchApp.fetch(fallbackUrl, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
+    '  }',
+    '  return resp.getResponseCode() < 300 ? JSON.parse(resp.getContentText() || "[]") : [];',
+    '}',
+    '',
+    'function fetchFullTable_(baseUrl, key, table) {',
+    "  var url = baseUrl + '/rest/v1/' + table + '?select=*&limit=5000';",
+    '  var resp = UrlFetchApp.fetch(url, { headers: { apikey: key, Authorization: \'Bearer \' + key }, muteHttpExceptions: true });',
+    '  return resp.getResponseCode() < 300 ? JSON.parse(resp.getContentText() || "[]") : [];',
+    '}',
+    '',
+    'function syncDeltaToTarget_(targetUrl, targetKey, tables) {',
+    '  Object.keys(tables || {}).forEach(function (tbl) {',
+    '    var rows = tables[tbl];',
+    '    if (!rows || !rows.length) return;',
+    "    UrlFetchApp.fetch(targetUrl + '/rest/v1/' + tbl, {",
+    "      method: 'post',",
+    "      contentType: 'application/json',",
+    "      headers: { apikey: targetKey, Authorization: 'Bearer ' + targetKey, Prefer: 'resolution=merge-duplicates,return=minimal' },",
+    '      payload: JSON.stringify(rows),',
+    '      muteHttpExceptions: true',
+    '    });',
+    '  });',
+    '}'
+  ].join('\n');
+}
+
+function rhBuildColabMigrationNotebook(cfg) {
+  cfg = cfg || {};
+  var srcRef = String(cfg.sourceRef || 'qfnlnaaamgbdfpapalvc');
+  var srcUrl = String(cfg.sourceUrl || 'https://qfnlnaaamgbdfpapalvc.supabase.co');
+  var tgtRef = String(cfg.targetRef || '');
+  var tgtUrl = String(cfg.targetUrl || '');
+  var buckets = ['absensi-foto', 'fotoreholz', 'evidence', 'allowance-attachments'];
+  var edgeFunctions = ['api', 'photo-retention-worker'];
+  function cell(type, lines) {
+    return type === 'markdown'
+      ? { cell_type: 'markdown', metadata: {}, source: lines.map(function (l) { return l + '\n'; }) }
+      : { cell_type: 'code', execution_count: null, metadata: {}, outputs: [], source: lines.map(function (l) { return l + '\n'; }) };
+  }
+  return JSON.stringify({
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: { colab: { provenance: [], name: 'ReHolz_Full_Supabase_Migration.ipynb' }, kernelspec: { display_name: 'Python 3', name: 'python3' } },
+    cells: [
+      cell('markdown', [
+        '# ReHolz HRIS — Full Backup & Full Restore Supabase (Database + Storage + Edge Functions + Auth)',
+        '',
+        'Notebook ini memindahkan **seluruh proyek secara utuh** (PostgreSQL via Session Pooler `pg_dump`/`pg_restore`, seluruh bucket Storage via `rclone`, serta Edge Functions via Supabase CLI + PAT).',
+        'Tidak ada centang parsial — semua objek dipindahkan lengkap dan hasil arsipnya disimpan langsung ke **Google Drive**.'
+      ]),
+      cell('code', [
+        '#@title 1. Pasang Google Drive & Alat (PostgreSQL Client, rclone, Supabase CLI)',
+        'from google.colab import drive',
+        "drive.mount('/content/drive')",
+        '!apt-get -qq update && apt-get -qq install -y postgresql-client rclone unzip',
+        '!npm install -g supabase@latest >/dev/null 2>&1 || curl -fsSL https://raw.githubusercontent.com/supabase/cli/main/install.sh | sh',
+        "!mkdir -p '/content/drive/MyDrive/ReHolz_Backups'",
+        'print("Siap: Postgres client, rclone, dan Supabase CLI terpasang.")'
+      ]),
+      cell('code', [
+        '#@title 2. Konfigurasi Sumber & Target (Isi Secret dengan getpass agar aman)',
+        'import getpass, os',
+        "os.environ['SRC_PROJECT_REF'] = " + JSON.stringify(srcRef),
+        "os.environ['SRC_SUPABASE_URL'] = " + JSON.stringify(srcUrl),
+        "os.environ['TGT_PROJECT_REF'] = " + JSON.stringify(tgtRef) + " or input('Target Project Ref: ').strip()",
+        "os.environ['TGT_SUPABASE_URL'] = " + JSON.stringify(tgtUrl) + " or input('Target Supabase URL: ').strip()",
+        "os.environ['SRC_POOLER_URI'] = getpass.getpass('Source Session Pooler URI (postgres://...): ')",
+        "os.environ['TGT_POOLER_URI'] = getpass.getpass('Target Session Pooler URI (postgres://...): ')",
+        "os.environ['SRC_S3_ACCESS_KEY'] = getpass.getpass('Source Storage S3 Access Key: ')",
+        "os.environ['SRC_S3_SECRET_KEY'] = getpass.getpass('Source Storage S3 Secret Key: ')",
+        "os.environ['TGT_S3_ACCESS_KEY'] = getpass.getpass('Target Storage S3 Access Key: ')",
+        "os.environ['TGT_S3_SECRET_KEY'] = getpass.getpass('Target Storage S3 Secret Key: ')",
+        "os.environ['SUPABASE_ACCESS_TOKEN'] = getpass.getpass('Supabase PAT (Personal Access Token): ')",
+        "os.environ['DRIVE_OUT_DIR'] = '/content/drive/MyDrive/ReHolz_Backups/' + os.environ['SRC_PROJECT_REF']",
+        "os.makedirs(os.environ['DRIVE_OUT_DIR'], exist_ok=True)"
+      ]),
+      cell('code', [
+        '#@title 3. Full Backup Database (Roles + Schema + Data + Auth) ke Google Drive',
+        '%%bash',
+        'set -e',
+        'STAMP=$(date +"%Y%m%d_%H%M%S")',
+        'OUT="$DRIVE_OUT_DIR/db_$STAMP"',
+        'mkdir -p "$OUT"',
+        'pg_dump "$SRC_POOLER_URI" --format=custom --no-owner --no-privileges -f "$OUT/full_db.dump"',
+        'pg_dumpall --globals-only --no-role-passwords -d "$SRC_POOLER_URI" > "$OUT/globals.sql" || true',
+        'ln -sfn "$OUT" "$DRIVE_OUT_DIR/latest_db"',
+        'ls -lh "$OUT"'
+      ]),
+      cell('code', [
+        '#@title 4. Full Sync Semua Bucket Storage (' + buckets.join(', ') + ') via rclone ke Drive & Target',
+        '%%bash',
+        'set -e',
+        'cat > /root/.config/rclone/rclone.conf <<EOF',
+        '[src_supa]',
+        'type = s3',
+        'provider = Other',
+        'access_key_id = ${SRC_S3_ACCESS_KEY}',
+        'secret_access_key = ${SRC_S3_SECRET_KEY}',
+        'endpoint = ${SRC_SUPABASE_URL}/storage/v1/s3',
+        'region = ap-southeast-1',
+        '',
+        '[tgt_supa]',
+        'type = s3',
+        'provider = Other',
+        'access_key_id = ${TGT_S3_ACCESS_KEY}',
+        'secret_access_key = ${TGT_S3_SECRET_KEY}',
+        'endpoint = ${TGT_SUPABASE_URL}/storage/v1/s3',
+        'region = ap-southeast-1',
+        'EOF',
+        'for B in ' + buckets.join(' ') + '; do',
+        '  echo "Sync bucket: $B"',
+        '  rclone sync "src_supa:$B" "$DRIVE_OUT_DIR/storage/$B" --fast-list --transfers=8 || true',
+        '  rclone sync "$DRIVE_OUT_DIR/storage/$B" "tgt_supa:$B" --fast-list --transfers=8 || true',
+        'done'
+      ]),
+      cell('code', [
+        '#@title 5. Restore Database ke Target + Deploy Ulang Edge Functions (' + edgeFunctions.join(', ') + ')',
+        '%%bash',
+        'set -e',
+        'pg_restore --dbname="$TGT_POOLER_URI" --no-owner --no-privileges --clean --if-exists "$DRIVE_OUT_DIR/latest_db/full_db.dump"',
+        'for FN in ' + edgeFunctions.join(' ') + '; do',
+        '  supabase functions download "$FN" --project-ref "$SRC_PROJECT_REF"',
+        '  supabase functions deploy "$FN" --project-ref "$TGT_PROJECT_REF" --no-verify-jwt=false',
+        'done',
+        'echo "Full restore Database + Storage + Edge Functions selesai."'
+      ])
+    ]
+  }, null, 2);
+}
+
+window.rhNormalizeCancelState = rhNormalizeCancelState;
+window.rhCanDirectCancelCheckpoint = rhCanDirectCancelCheckpoint;
+window.rhCanRequestCancelCheckpoint = rhCanRequestCancelCheckpoint;
+window.rhCheckpointStatusPresentation = rhCheckpointStatusPresentation;
+window.rhFormatTime24 = rhFormatTime24;
+window.rhShouldNotifyGlobalError = rhShouldNotifyGlobalError;
+window.rhEmpComboOptions = rhEmpComboOptions;
+window.rhEmpComboValue = rhEmpComboValue;
+window.rhComputeApproverNotificationState = rhComputeApproverNotificationState;
+window.rhBuildAppsScriptBackupCode = rhBuildAppsScriptBackupCode;
+window.rhBuildColabMigrationNotebook = rhBuildColabMigrationNotebook;
+
 window.rhWorkRules = {
   standardAreas: RH_STANDARD_AREAS,
   get: function () { return RH_WORK_RULES; },
@@ -7881,23 +8298,31 @@ function rhClearClientErrorLog() {
   try { localStorage.removeItem(RH_ERROR_LOG_KEY); } catch (e) {}
 }
 var RH_GLOBAL_ERROR_TOAST_LAST = 0;
-function rhGlobalErrorToast() {
+function rhGlobalErrorToast(errVal, evFilename) {
+  if (!rhShouldNotifyGlobalError(errVal, evFilename)) return;
   var now = Date.now();
   if (now - RH_GLOBAL_ERROR_TOAST_LAST < 15000) return;
   RH_GLOBAL_ERROR_TOAST_LAST = now;
-  try { toast('Terjadi kendala. Muat ulang halaman atau hubungi administrator.'); } catch (e) {}
+  try {
+    var msg = String(errVal && errVal.message ? errVal.message : (errVal || '')).trim();
+    if (/chunk|loading css|Komponen aplikasi gagal dimuat/i.test(msg)) {
+      toast('Sebagian komponen gagal dimuat. Muat ulang halaman.');
+    }
+  } catch (e) {}
 }
 window.addEventListener('error', function(ev) {
-  var err = ev && (ev.error || ev.message) || 'Kesalahan JavaScript';
-  try { console.error('[ReHolz] JavaScript error:', err); } catch (e) {}
+  var err = ev && (ev.error || ev.message) || '';
+  if (!err) return;
+  try { console.warn('[ReHolz] JavaScript warning:', err); } catch (e) {}
   rhRecordClientError('JavaScript', err);
-  rhGlobalErrorToast();
+  rhGlobalErrorToast(err, ev && ev.filename);
 });
 window.addEventListener('unhandledrejection', function(ev) {
-  var err = ev && ev.reason ? ev.reason : 'Kesalahan proses';
-  try { console.error('[ReHolz] Unhandled promise rejection:', err); } catch (e) {}
+  var err = ev && ev.reason ? ev.reason : '';
+  if (!err) return;
+  try { console.warn('[ReHolz] Unhandled promise:', err); } catch (e) {}
   rhRecordClientError('Promise', err);
-  rhGlobalErrorToast();
+  rhGlobalErrorToast(err);
 });
 
 function injectScript(urls, i, res, rej) {
@@ -8065,7 +8490,7 @@ async function rpc(fn, params, timeoutMs) {
 }
 async function rpcUncached(fn, params, timeoutMs) {
   var fnStr = String(fn || '');
-  if (typeof isAdminApprovalBlocked === 'function' && isAdminApprovalBlocked() && /^(process_approval|process_cuti_approval|process_reimbursement_approval|rh_process_cuti_cancellation|rh_process_reimbursement_cancellation)$/i.test(fnStr)) {
+  if (typeof isAdminApprovalBlocked === 'function' && isAdminApprovalBlocked() && /^(process_approval|process_cuti_approval|process_reimbursement_approval|rh_process_cuti_cancellation|rh_process_reimbursement_cancellation|rh_process_checkpoint_approval|rh_process_checkpoint_cancellation)$/i.test(fnStr)) {
     throw new Error('Akses persetujuan tidak diizinkan untuk peran Anda.');
   }
   if (typeof isAdminReadOnly === 'function' && isAdminReadOnly() && /^(hr_set_role|hr_update_|hr_create_|hr_add_|hr_delete_|hr_deactivate|hr_reactivate|hr_reset_|hr_grant_|hr_revoke_|hr_save_|hr_upsert_|hr_import_|admin_delete_|grant_face_registration|grant_mass_face_registration|reset_face_registration|revoke_face_session|hr_save_face_reference|save_lokasi_kantor|delete_lokasi_kantor|save_attendance_rule|save_calendar_override|admin_delete_attendance)/i.test(fnStr)) {
@@ -8078,7 +8503,7 @@ async function rpcUncached(fn, params, timeoutMs) {
     var r = await withTimeout(c.rpc(fn, params), ms, fn);
     if (stale(gen)) throw new Error('STALE');
     if (r.error) {
-      var m = r.error.message || 'Terjadi kendala pada server.';
+      var m = r.error.message || 'Layanan server sedang sibuk atau terputus. Coba beberapa saat lagi.';
       var rpcError = new Error(m);
       if (r.error.code) rpcError.code = r.error.code;
       if (r.error.details) rpcError.details = r.error.details;
@@ -8350,11 +8775,11 @@ document.addEventListener('click', function(ev) {
   if (!readOnly && !noApprove) return;
   var el = ev.target && ev.target.closest ? ev.target.closest('button,a,[onclick],[data-cuti-detail-action]') : null;
   if (!el) return;
-  if (el.closest('#cpSubmitBtn,#ctBtn,#rkTorSubmit,#rhReimbursementSubmit,[data-cuti-owner-cancel],[data-cuti-owner-req-cancel],[data-reim-owner-cancel],[data-reim-owner-req-cancel]')) return;
+  if (el.closest('#cpSubmitBtn,#ctBtn,#rkTorSubmit,#rhReimbursementSubmit,[data-cuti-owner-cancel],[data-cuti-owner-req-cancel],[data-reim-owner-cancel],[data-reim-owner-req-cancel],[data-cp-owner-cancel],[data-cp-owner-req-cancel]')) return;
   var inline = String(el.getAttribute('onclick') || '');
   var action = String(el.getAttribute('data-cuti-detail-action') || '');
   var label = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-  if (/^(cancelCutiRequest|submitCutiCancellationRequest|cancelReimbursementRequest|submitReimbursementCancellationRequest)/i.test(inline)) return;
+  if (/^(cancelCutiRequest|submitCutiCancellationRequest|cancelReimbursementRequest|submitReimbursementCancellationRequest|cancelCheckpointRequest|submitCheckpointCancellationRequest)/i.test(inline)) return;
   var approvalHandler = /(actCuti|actAbsen|actApproval|approve|reject|submitDesktopCutiAction|actMobileReimbursement)/i.test(inline) || !!action;
   var approvalLabel = /^(approve|reject|setujui|tolak|setujui pembatalan|tolak pembatalan)$/i.test(label);
   if (approvalHandler || approvalLabel) {
@@ -8443,7 +8868,7 @@ function registerAppServiceWorker() {
       rhPerformReleaseReload('sw-update').catch(function () { window.__rhSwReloading = false; });
     });
   }
-  return navigator.serviceWorker.register('./sw.js?v=95', { scope: './', updateViaCache: 'none' }).then(function(registration) {
+  return navigator.serviceWorker.register('./sw.js?v=96', { scope: './', updateViaCache: 'none' }).then(function(registration) {
     if (registration && typeof registration.addEventListener === 'function' && !registration.__rhUpdateBound) {
       registration.__rhUpdateBound = true;
       registration.addEventListener('updatefound', function () {
@@ -9572,13 +9997,28 @@ async function api(fn, args, timeoutMs) {
       p_lat: cp.latitude != null ? Number(cp.latitude) : null,
       p_lon: cp.longitude != null ? Number(cp.longitude) : null,
       p_accuracy: cp.accuracy != null ? Number(cp.accuracy) : null,
-      p_transport_mode: cp.transportMode || 'Mobil',
+      p_transport_mode: cp.transportMode || '',
       p_remarks: cp.remarks || '',
       p_note: cp.note || '',
       p_company_firm: cp.companyFirm || '',
       p_pic_client: cp.picClient || '',
       p_phone: cp.phone || ''
     }, timeoutMs || 25000);
+  }
+  if (fn === 'cancelCheckpoint') {
+    return rpcUncached('rh_cancel_checkpoint_request', { p_token: getToken(), p_id: String(args[0] || '') }, timeoutMs || 25000);
+  }
+  if (fn === 'requestCheckpointCancellation') {
+    return rpcUncached('rh_request_checkpoint_cancellation', { p_token: getToken(), p_id: String(args[0] || ''), p_reason: String(args[1] || '') }, timeoutMs || 25000);
+  }
+  if (fn === 'processCheckpointApproval') {
+    return rpcUncached('rh_process_checkpoint_approval', { p_token: getToken(), p_id: String(args[0] || ''), p_action: String(args[1] || '').toUpperCase() === 'APPROVE' ? 'APPROVE' : 'REJECT', p_alasan: String(args[2] || '') }, timeoutMs || 25000);
+  }
+  if (fn === 'processCheckpointCancellation') {
+    return rpcUncached('rh_process_checkpoint_cancellation', { p_token: getToken(), p_id: String(args[0] || ''), p_action: String(args[1] || '').toUpperCase() === 'APPROVE' ? 'APPROVE' : 'REJECT', p_alasan: String(args[2] || '') }, timeoutMs || 25000);
+  }
+  if (fn === 'getPendingCheckpointApprovals') {
+    return rpc('rh_get_pending_checkpoint_approvals', { p_token: getToken() }, timeoutMs || 20000);
   }
   if (fn === 'getMyCheckpoints') {
     var gmc = args[0] || {};
@@ -9622,6 +10062,33 @@ async function api(fn, args, timeoutMs) {
   if (fn === 'processCutiApproval') return rpc('process_cuti_approval', { p_token: getToken(), p_id: args[2], p_action: (args[3] === 'APPROVE') ? 'APPROVE' : 'REJECT', p_alasan: args[4] || '' });
   if (fn === 'getKaryawanSummary') return rpc('get_karyawan_summary', { p_token: getToken() });
   if (fn === 'hrGetEmployeeDirectory') return rpc('hr_get_employee_directory', { p_token: getToken() }, 30000);
+  if (fn === 'verifyPinQuick') {
+    var vpNik = String(args[0] || (S && S.user && S.user.nik) || '').trim();
+    var vpPin = String(args[1] || '');
+    return rpcUncached('login_pin', { p_employee_id: vpNik, p_pin: vpPin }, 15000).then(function (r) {
+      if (r && r.token) { try { rpcUncached('logout', { p_token: r.token }, 6000).catch(function () {}); } catch (e) {} }
+      return r;
+    });
+  }
+  if (fn === 'hrSaveEmployeeProfile') {
+    var sep = args[0] || {};
+    return rpcUncached('rh_save_employee_profile', {
+      p_token: getToken(), p_employee_id: sep.nik,
+      p_nama: sep.nama || null, p_role: sep.role || null,
+      p_department: sep.department || null, p_branch: sep.branch || null,
+      p_job_level: sep.jobLevel || null, p_job_position: sep.jobPosition || null,
+      p_job_code: sep.jobCode || null, p_grade: sep.grade || null, p_class: sep.className || null, p_employment_status: sep.employmentStatus || null,
+      p_approval_line_id: sep.approvalLineId || null, p_join_date: sep.joinDate || null,
+      p_transfer_date: sep.transferDate || null, p_contract_start_date: sep.contractStartDate || null,
+      p_contract_end_date: sep.contractEndDate || null, p_address: sep.address || null,
+      p_ktp_number: sep.ktpNumber || null, p_place_of_birth: sep.placeOfBirth || null,
+      p_birth_date: sep.birthDate || null, p_phone: sep.phone || null, p_email: sep.email || null,
+      p_education: sep.education || null, p_gender: sep.gender || null, p_religion: sep.religion || null,
+      p_marital_status: sep.maritalStatus || null, p_npwp: sep.npwp || null,
+      p_bpjs_kesehatan: sep.bpjsKesehatan || null, p_bpjs_ketenagakerjaan: sep.bpjsKetenagakerjaan || null,
+      p_bank_name: sep.bankName || null, p_bank_account: sep.bankAccount || null
+    }, timeoutMs || 30000);
+  }
   if (fn === 'hrUpdateEmployeeProfile') {
     var ed = args[0] || {};
     return rpc('hr_update_employee_profile', {
@@ -10145,12 +10612,34 @@ function enterApp() {
     }, 15000);
     return;
   }
+  if (!window.__rhSwMsgBound && 'serviceWorker' in navigator) {
+    window.__rhSwMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', function (ev) {
+      if (ev && ev.data && ev.data.type === 'REHOLZ_OPEN_APPROVALS') {
+        rhOpenApprovalsDestination();
+      }
+    });
+  }
+  var urlParams = new URLSearchParams(window.location.search || '');
+  if (urlParams.get('open') === 'approvals') {
+    setTimeout(rhOpenApprovalsDestination, 500);
+  }
   if (S.freshLogin) {
     go('s-home');
     backgroundLoads();
   } else {
     restoreLastScreen(function() { backgroundLoads(); });
   }
+}
+
+function rhOpenApprovalsDestination() {
+  if (!S || !S.user) return;
+  if (document.body && document.body.classList.contains('rh-desk-on') && window.RHDeskApi && typeof window.RHDeskApi.go === 'function') {
+    window.RHDeskApi.go('my-approvals');
+    return;
+  }
+  go('s-inbox');
+  if (typeof openInboxTab === 'function') openInboxTab(0);
 }
 
 function backgroundLoads() {
@@ -10656,6 +11145,106 @@ function loadBootstrap(options) {
   });
 }
 
+function rhSyncPwaBadgeAndReminder(badgeCount, pending, unread) {
+  try {
+    document.title = badgeCount > 0 ? ('(' + (badgeCount > 99 ? '99+' : badgeCount) + ') ReHolz HRIS') : 'ReHolz HRIS';
+    if (typeof navigator !== 'undefined') {
+      if (typeof navigator.setAppBadge === 'function') {
+        if (badgeCount > 0) navigator.setAppBadge(badgeCount).catch(function () {});
+        else if (typeof navigator.clearAppBadge === 'function') navigator.clearAppBadge().catch(function () {});
+      }
+      if ('serviceWorker' in navigator) {
+        var queue = (typeof DATA !== 'undefined' && DATA && DATA.appr) || {};
+        var payload = {
+          type: 'SET_APP_BADGE',
+          badgeCount: badgeCount,
+          pendingTotal: pending,
+          unreadTotal: unread,
+          isApprover: !!(S && S.approver),
+          approverName: (S && S.user && S.user.nama) || '',
+          breakdown: {
+            absensi: Array.isArray(queue.absensi) ? queue.absensi.length : 0,
+            cuti: Array.isArray(queue.cuti) ? queue.cuti.length : 0,
+            reimbursement: Array.isArray(queue.reimbursement) ? queue.reimbursement.length : 0,
+            checkpoints: Array.isArray(queue.checkpoints) ? queue.checkpoints.length : 0
+          }
+        };
+        if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage(payload);
+        if (navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(function (reg) {
+            if (reg && reg.active) reg.active.postMessage(payload);
+            if (reg && reg.periodicSync && typeof reg.periodicSync.register === 'function') {
+              reg.periodicSync.register('reholz-approver-10wib', { minInterval: 60 * 60 * 1000 }).catch(function () {});
+            }
+          }).catch(function () {});
+        }
+      }
+    }
+    if (typeof rhCheck10WibApproverNotification === 'function') rhCheck10WibApproverNotification(false);
+  } catch (e) {}
+}
+
+function rhGet10WibLastNotifiedKey() {
+  var nik = String(S && S.user && S.user.nik || 'anon').trim();
+  return 'rh_approver_notif_10wib_' + nik;
+}
+
+function rhCheck10WibApproverNotification(manualTest) {
+  try {
+    if (!S || !S.user || !S.approver) return false;
+    var queue = (DATA && DATA.appr) || {};
+    var lastIso = '';
+    try { lastIso = localStorage.getItem(rhGet10WibLastNotifiedKey()) || ''; } catch (e) {}
+    var info = rhComputeApproverNotificationState(queue, new Date(), manualTest ? '' : lastIso);
+    if (!manualTest && !info.shouldNotify) return false;
+    if (manualTest && info.totalPending <= 0) {
+      info = Object.assign({}, info, {
+        title: 'ReHolz HRIS — Pengingat Approver 10:00 WIB',
+        body: 'Pengingat aktif: notifikasi akan dikirim setiap pukul 10:00 WIB saat ada pengajuan menunggu persetujuan.'
+      });
+    }
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    var opts = {
+      body: info.body,
+      icon: './assets/pwa-192x192.png',
+      badge: './assets/pwa-192x192.png',
+      tag: 'reholz-approver-10wib-' + info.todayWib,
+      data: { open: 'approvals' }
+    };
+    var shown = false;
+    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg && typeof reg.showNotification === 'function') {
+          reg.showNotification(info.title, opts).catch(function () {
+            try { new Notification(info.title, opts); } catch (e) {}
+          });
+        } else {
+          try { new Notification(info.title, opts); } catch (e) {}
+        }
+      }).catch(function () {
+        try { new Notification(info.title, opts); } catch (e) {}
+      });
+      shown = true;
+    } else {
+      new Notification(info.title, opts);
+      shown = true;
+    }
+    if (shown && !manualTest) {
+      try { localStorage.setItem(rhGet10WibLastNotifiedKey(), info.todayWib); } catch (e) {}
+    }
+    return shown;
+  } catch (e) { return false; }
+}
+window.rhCheck10WibApproverNotification = rhCheck10WibApproverNotification;
+
+function rhInit10WibApproverTimer() {
+  if (window.__rh10WibTimer) return;
+  window.__rh10WibTimer = setInterval(function () {
+    rhCheck10WibApproverNotification(false);
+  }, 60000);
+}
+rhInit10WibApproverTimer();
+
 function updateBadges() {
   var pending = Math.max(0, Number(S.pendingTotal || 0));
   var unread = Math.max(0, Number(S.unreadNotificationTotal || 0));
@@ -10667,6 +11256,7 @@ function updateBadges() {
   if (b2) { b2.textContent = pending > 99 ? '99+' : String(pending); b2.style.display = pending ? 'inline-block' : 'none'; }
   var deskBadge = $('rkNotifBadge');
   if (deskBadge) { deskBadge.textContent = total > 99 ? '99+' : String(total); deskBadge.style.display = total ? 'inline-flex' : 'none'; }
+  rhSyncPwaBadgeAndReminder(S && S.approver ? pending : total, pending, unread);
 }
 // Bridge for classic desktop script and legacy inline handlers. The core app is an ES module.
 window.updateBadges = updateBadges;
@@ -12533,12 +13123,13 @@ function rhSyncPendingLocalCheckpoints() {
       var lat = Number(item.latitude != null ? item.latitude : item.lat);
       var lon = Number(item.longitude != null ? item.longitude : item.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return;
+      if (!item.transport_mode && !item.transportMode) return;
       return api('submitCheckpoint', [{
         startFrom: item.start_from || item.startFrom || '',
         latitude: lat,
         longitude: lon,
         accuracy: item.accuracy != null ? Number(item.accuracy) : null,
-        transportMode: item.transport_mode || item.transportMode || 'Mobil',
+        transportMode: item.transport_mode || item.transportMode || '',
         remarks: item.remarks || '',
         note: item.note || '',
         companyFirm: item.company_firm || item.companyFirm || '',
@@ -12553,7 +13144,7 @@ function rhSyncPendingLocalCheckpoints() {
     });
   }, Promise.resolve()).then(function() {
     if (synced > 0) {
-      try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels)$/i); } catch (e) {}
+      try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels|rh_get_pending_checkpoint_approvals)$/i); } catch (e) {}
       try { if (typeof window.__rhInvalidateDashCheckpoints === 'function') window.__rhInvalidateDashCheckpoints(); } catch (e) {}
     }
     return synced;
@@ -12573,14 +13164,83 @@ function renderTodayCheckpoints(rows) {
     return;
   }
   box.innerHTML = list.map(function(item) {
-    return '<div class="cp-history-item">' +
-      '<div class="cp-history-head"><span class="cp-history-num">#' + esc(item.nomor) + ' · ' + esc(item.transportMode) + (item._isLocalPending ? ' · <span style="color:#B42318">Lokal</span>' : '') + '</span><span class="cp-history-time">' + esc(item.tanggalDisplay) + '</span></div>' +
+    var stPres = rhCheckpointStatusPresentation(item);
+    var canDirect = rhCanDirectCancelCheckpoint(item, myNik);
+    var canReq = rhCanRequestCancelCheckpoint(item, myNik);
+    var safeId = esc(String(item.id || ''));
+    var cancelUi = '';
+    if (canDirect) {
+      cancelUi = '<div style="margin-top:8px"><button type="button" class="btn btn-ghost" data-cp-owner-cancel="1" style="padding:6px 10px;font-size:12px;color:#B42318;border-color:#F3C6C3" onclick="cancelCheckpointRequest(\'' + safeId + '\')">Batalkan Checkpoint</button></div>';
+    } else if (canReq) {
+      cancelUi = '<div style="margin-top:8px">' +
+        '<button type="button" class="btn btn-ghost" data-cp-owner-req-cancel="1" style="padding:6px 10px;font-size:12px;color:#B45309;border-color:#F0D19D" onclick="toggleCpCancelBox(\'' + safeId + '\')">Ajukan Pembatalan</button>' +
+        '<div id="cpCancelBox_' + safeId + '" style="display:none;margin-top:8px">' +
+          '<input id="cpCancelReason_' + safeId + '" type="text" placeholder="Alasan pembatalan (min. 3 karakter)" style="width:100%;padding:8px 10px;border:1px solid #D8E3DA;border-radius:8px;font-size:12px">' +
+          '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn btn-blue" data-cp-owner-req-cancel="1" style="padding:6px 12px;font-size:12px" onclick="submitCheckpointCancellationRequest(\'' + safeId + '\')">Kirim Pembatalan</button>' +
+          '<button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:12px" onclick="toggleCpCancelBox(\'' + safeId + '\')">Batal</button></div>' +
+        '</div>' +
+      '</div>';
+    }
+    var pillCls = stPres.tone === 'ok' ? 'ok' : (stPres.tone === 'no' ? 'no' : (stPres.tone === 'info' ? 'info' : 'warn'));
+    var numLabel = item.nomor && item.nomor !== '—' ? ('#' + esc(item.nomor)) : 'Batal';
+    return '<div class="cp-history-item" style="' + (stPres.code === 'DIBATALKAN' ? 'opacity:0.65;' : '') + '">' +
+      '<div class="cp-history-head"><span class="cp-history-num">' + numLabel + (item.transportMode ? ' · ' + esc(item.transportMode) : '') + '</span><span class="cp-history-time">' + esc(item.tanggalDisplay) + '</span></div>' +
+      '<div style="margin:4px 0 6px"><span class="pill ' + pillCls + '" style="font-size:11px">' + esc(stPres.text) + '</span></div>' +
       '<div class="cp-history-meta"><b>' + esc(item.startFrom || '-') + ' → ' + esc(item.arrivedCoord || '-') + '</b></div>' +
       (item.remarks ? '<div class="cp-history-meta">Remarks: ' + esc(item.remarks) + '</div>' : '') +
       (item.note ? '<div class="cp-history-meta">Note: ' + esc(item.note) + '</div>' : '') +
       ((item.companyFirm || item.picClient || item.phone) ? '<div class="cp-history-meta">' + esc([item.companyFirm, item.picClient, item.phone].filter(Boolean).join(' · ')) + '</div>' : '') +
+      (item.cancelReason ? '<div class="cp-history-meta" style="color:#B45309">Alasan batal: ' + esc(item.cancelReason) + '</div>' : '') +
+      cancelUi +
     '</div>';
   }).join('');
+}
+function toggleCpCancelBox(id) {
+  var el = document.getElementById('cpCancelBox_' + String(id || ''));
+  if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+function cancelCheckpointRequest(id, fromDesktop) {
+  id = String(id || '').trim();
+  if (!id) return Promise.resolve(null);
+  if (/^local_cp_/i.test(id)) {
+    rhRemoveLocalCheckpointById(id);
+    CP_STATE.todayRows = (CP_STATE.todayRows || []).filter(function (r) { return String(r.id || '') !== id; });
+    renderTodayCheckpoints(CP_STATE.todayRows);
+    toast('Checkpoint lokal dibatalkan.');
+    return Promise.resolve({ ok: true });
+  }
+  return api('cancelCheckpoint', [id], 25000).then(function (r) {
+    if (r && r.ok === false) throw new Error(r.message || 'Checkpoint gagal dibatalkan.');
+    toast((r && r.message) || 'Checkpoint berhasil dibatalkan.');
+    try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels|rh_get_pending_checkpoint_approvals)$/i); } catch (e) {}
+    if (!fromDesktop) loadTodayCheckpoints(true);
+    if (S.approver) refreshPending();
+    return r;
+  }).catch(function (e) {
+    toast((e && e.message) || 'Checkpoint gagal dibatalkan.');
+    return null;
+  });
+}
+function submitCheckpointCancellationRequest(id, reasonArg, fromDesktop) {
+  id = String(id || '').trim();
+  var reasonEl = fromDesktop ? document.getElementById('rkCpCancelReason_' + id) : document.getElementById('cpCancelReason_' + id);
+  var reason = String(reasonArg != null ? reasonArg : (reasonEl && reasonEl.value || '')).trim();
+  if (!id || reason.length < 3) {
+    toast('Isi alasan pembatalan minimal 3 karakter.');
+    if (reasonEl) reasonEl.focus();
+    return Promise.resolve(null);
+  }
+  return api('requestCheckpointCancellation', [id, reason], 25000).then(function (r) {
+    if (r && r.ok === false) throw new Error(r.message || 'Pengajuan pembatalan gagal dikirim.');
+    toast((r && r.message) || 'Permintaan pembatalan checkpoint dikirim.');
+    try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels|rh_get_pending_checkpoint_approvals)$/i); } catch (e) {}
+    if (!fromDesktop) loadTodayCheckpoints(true);
+    if (S.approver) refreshPending();
+    return r;
+  }).catch(function (e) {
+    toast((e && e.message) || 'Pengajuan pembatalan gagal dikirim.');
+    return null;
+  });
 }
 function loadTodayCheckpoints(force) {
   var box = $('cpTodayList');
@@ -12631,7 +13291,7 @@ function submitCheckpoint() {
   }
   var startFrom = ($('cpStartFrom') ? $('cpStartFrom').value.trim() : '');
   var arrivedCoord = ($('cpArrivedCoord') ? $('cpArrivedCoord').value.trim() : '');
-  var transportMode = ($('cpTransportMode') ? $('cpTransportMode').value : 'Mobil') || 'Mobil';
+  var transportMode = ($('cpTransportMode') ? String($('cpTransportMode').value || '').trim() : '');
   var remarks = ($('cpRemarks') ? $('cpRemarks').value.trim() : '');
   var note = ($('cpNote') ? $('cpNote').value.trim() : '');
   var companyFirm = ($('cpFirma') ? $('cpFirma').value.trim() : '');
@@ -12643,6 +13303,7 @@ function submitCheckpoint() {
     if ($('cpBtnGps')) $('cpBtnGps').focus();
     return;
   }
+  if (!transportMode) { toast('Pilih Mode Transport terlebih dahulu.'); if ($('cpTransportMode')) $('cpTransportMode').focus(); return; }
   if (!remarks) { toast('Isi kolom Remarks.'); if ($('cpRemarks')) $('cpRemarks').focus(); return; }
   var nowIso = new Date().toISOString();
   var payload = {
@@ -12667,7 +13328,7 @@ function submitCheckpoint() {
       if ($(id)) $(id).value = '';
     });
     if ($('cpStartFrom')) $('cpStartFrom').dataset.userEdited = '';
-    if ($('cpTransportMode')) $('cpTransportMode').value = 'Mobil';
+    if ($('cpTransportMode')) $('cpTransportMode').value = '';
     if ($('cpGpsStatus')) $('cpGpsStatus').textContent = '';
     CP_STATE.lat = null; CP_STATE.lon = null; CP_STATE.accuracy = null; CP_STATE.coordText = '';
   }
@@ -12680,6 +13341,9 @@ function submitCheckpoint() {
     var seenKeys = Object.create(null);
     var count = 0;
     combinedToday.forEach(function(item) {
+      var st = String(item && item.status || '').toUpperCase();
+      var cst = String(item && (item.cancel_status || item.cancelStatus) || '').toUpperCase();
+      if (st === 'DIBATALKAN' || cst === 'DISETUJUI') return;
       var k = String(item && item.id || '') || (String(item && (item.checkpoint_at || item.timestamp) || '') + '|' + String(item && (item.arrived_coord || item.arrivedCoord) || ''));
       if (k && seenKeys[k]) return;
       if (k) seenKeys[k] = true;
@@ -12707,9 +13371,10 @@ function submitCheckpoint() {
       note: note,
       company_firm: companyFirm,
       pic_client: picClient,
-      phone: phone
+      phone: phone,
+      status: 'DISETUJUI'
     };
-    try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels)$/i); } catch (e) {}
+    try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|hr_get_dashboard_panels|rh_get_pending_checkpoint_approvals)$/i); } catch (e) {}
     try { if (typeof window.__rhInvalidateDashCheckpoints === 'function') window.__rhInvalidateDashCheckpoints(); } catch (e) {}
     CP_STATE.todayRows = rhFilterCheckpointsForDate((Array.isArray(CP_STATE.todayRows) ? CP_STATE.todayRows : []).concat([savedRow]), today, myNik);
     CP_STATE.todayDate = today;
@@ -12772,6 +13437,9 @@ window.openCheckpointPlaceholder = openCheckpointPlaceholder;
 window.captureCheckpointGps = captureCheckpointGps;
 window.submitCheckpoint = submitCheckpoint;
 window.loadTodayCheckpoints = loadTodayCheckpoints;
+window.toggleCpCancelBox = toggleCpCancelBox;
+window.cancelCheckpointRequest = cancelCheckpointRequest;
+window.submitCheckpointCancellationRequest = submitCheckpointCancellationRequest;
 
 function openOwnLog() {
   LOGM.nik = '';
@@ -13092,10 +13760,18 @@ function loadApprovalQueueCanonical(){
   var cancelPromise = allowReimAndCancel
     ? rpc('rh_get_pending_cancellation_approvals',{p_token:getToken()},20000).catch(function(){return null;})
     : Promise.resolve(null);
-  var flight=Promise.all([corePromise,reimbursementPromise,cancelPromise]).then(function(results){
+  var checkpointPromise = allowReimAndCancel
+    ? rpc('rh_get_pending_checkpoint_approvals',{p_token:getToken()},20000).catch(function(){return null;})
+    : Promise.resolve(null);
+  var flight=Promise.all([corePromise,reimbursementPromise,cancelPromise,checkpointPromise]).then(function(results){
     if(stale(generation))return {data:DATA.appr||{},errors:{stale:true}};
-    var core=results[0],reim=results[1],cancelRes=results[2];
+    var core=results[0],reim=results[1],cancelRes=results[2],cpRes=results[3];
     var absensi=core.absensi.map(normalizeApprovalAttendanceRow),cuti=core.cuti.map(normalizeApprovalTimeOffRow),reimbursement=reim.rows.slice();
+    var checkpoints=[];
+    if(cpRes&&cpRes.ok!==false){
+      var cpRows=Array.isArray(cpRes)?cpRes:(cpRes.records||cpRes.rows||cpRes.checkpoints||[]);
+      checkpoints=cpRows.map(function(raw,idx){return rhNormalizeCheckpointRow(raw,idx);});
+    }
     if(cancelRes&&cancelRes.ok!==false){
       var cancelCuti=Array.isArray(cancelRes.cuti)?cancelRes.cuti:[];
       cancelCuti.forEach(function(raw){
@@ -13114,7 +13790,8 @@ function loadApprovalQueueCanonical(){
       absensi:absensi,
       cuti:cuti,
       reimbursement:reimbursement,
-      total:absensi.length+cuti.length+reimbursement.length
+      checkpoints:checkpoints,
+      total:absensi.length+cuti.length+reimbursement.length+checkpoints.length
     });
     DATA.appr=data;
     RH_APPROVAL_QUEUE_DATA_GENERATION=generation;
@@ -13181,11 +13858,7 @@ function loadReimbursementPage(force){
         paintReimbursementPage();
         return balance;
       }
-      var isNonHybridSuperadmin=roleUpper==='SUPERADMIN'&&jobCode!=='HYBRID';
-      var hint=isNonHybridSuperadmin&&/hybrid/i.test(msg)
-        ? 'Akses Superadmin di aplikasi sudah aktif, tetapi fungsi RPC Supabase (hr_get_my_reimbursement_balance & hr_submit_reimbursement_request) masih membatasi pengajuan hanya untuk job_code = HYBRID.'
-        : 'Pastikan akun memiliki akses HYBRID/Superadmin dan fungsi Reimbursement sudah terpasang pada database.';
-      host.innerHTML='<div class="card"><b>Saldo Reimbursement belum dapat dimuat.</b><p class="reimbursement-muted" style="margin-top:8px;overflow-wrap:anywhere">'+esc(msg)+'</p><p class="reimbursement-muted" style="margin-top:6px">'+esc(hint)+'</p><button class="btn btn-ghost" style="margin-top:12px" onclick="loadReimbursementPage(true)">Coba Lagi</button></div>';
+      host.innerHTML='<div class="card"><b>Saldo Reimbursement belum dapat dimuat.</b><p class="reimbursement-muted" style="margin-top:8px;overflow-wrap:anywhere">'+esc(msg)+'</p><button class="btn btn-ghost" style="margin-top:12px" onclick="loadReimbursementPage(true)">Coba Lagi</button></div>';
       return null;
     }
     RH_REIMBURSEMENT_STATE.balance=balance;
@@ -13196,7 +13869,7 @@ function loadReimbursementPage(force){
     paintReimbursementPage();return balance;
   }).catch(function(e){
     var msg=String(e&&e.message||e||'Kesalahan tidak diketahui');
-    host.innerHTML='<div class="card"><b>Saldo Reimbursement belum dapat dimuat.</b><p class="reimbursement-muted" style="margin-top:8px;overflow-wrap:anywhere">'+esc(msg)+'</p><p class="reimbursement-muted">Pastikan akun memiliki akses HYBRID/Superadmin dan fungsi Reimbursement sudah terpasang pada database.</p><button class="btn btn-ghost" style="margin-top:12px" onclick="loadReimbursementPage(true)">Coba Lagi</button></div>';
+    host.innerHTML='<div class="card"><b>Saldo Reimbursement belum dapat dimuat.</b><p class="reimbursement-muted" style="margin-top:8px;overflow-wrap:anywhere">'+esc(msg)+'</p><button class="btn btn-ghost" style="margin-top:12px" onclick="loadReimbursementPage(true)">Coba Lagi</button></div>';
     return null;
   });
 }
@@ -13218,7 +13891,6 @@ function paintReimbursementPage(){
   var spent=Number(active.spent||active.approved||active.used||activeInfo.spent);
   var reserved=Number(active.pending_reserved||active.reserved||activeInfo.reserved);
   var periodText=(period.start_date||b.period_start||'')+' - '+(period.end_date||b.period_end||'');
-  var fallbackHint=b._fallbackFromLimits?'<span class="reimbursement-period" style="margin-top:4px">Saldo dihitung dari Batas Reimbursement aktif untuk Superadmin.</span>':'';
   var myNik=String(window.S&&S.user&&S.user.nik||'').trim();
   var history=RH_REIMBURSEMENT_STATE.requests.map(function(x){
     var pres=reimbursementStatusPresentation(x);
@@ -13249,7 +13921,7 @@ function paintReimbursementPage(){
   host.innerHTML=
     '<section class="reimbursement-summary reimbursement-summary-single" aria-label="Ringkasan saldo">'+
       '<div class="reimbursement-balance">'+
-        '<div class="reimbursement-balance-main"><small>SALDO TERSEDIA</small><strong>'+reimbursementMoney(available)+'</strong><span class="reimbursement-period">Periode '+esc(periodText)+'</span>'+fallbackHint+'</div>'+
+        '<div class="reimbursement-balance-main"><small>SALDO TERSEDIA</small><strong>'+reimbursementMoney(available)+'</strong><span class="reimbursement-period">Periode '+esc(periodText)+'</span></div>'+
         '<div class="reimbursement-balance-breakdown"><div><small>Disetujui</small><b>'+reimbursementMoney(spent)+'</b></div><div><small>Menunggu</small><b>'+reimbursementMoney(reserved)+'</b></div></div>'+
       '</div>'+
     '</section>'+
@@ -13266,7 +13938,6 @@ function paintReimbursementPage(){
           '<div class="reimbursement-field reimbursement-field-note"><label for="rhReimbursementNote">Catatan pengeluaran <span id="rhReimbursementNoteRequired" class="reimbursement-muted">(opsional)</span></label><textarea id="rhReimbursementNote" rows="4" placeholder="Keperluan pengeluaran"></textarea></div>'+
           '<div class="reimbursement-field reimbursement-field-file"><label for="rhReimbursementFile">Bukti transaksi <b style="color:#B42318">Wajib</b></label><input id="rhReimbursementFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required></div>'+
         '</div>'+
-        '<div id="rhReimbursementOverNote" class="reimbursement-over-note" role="note"><b>Pengajuan melebihi saldo tersedia.</b><span>Catatan pengeluaran wajib diisi untuk Over Budget.</span></div>'+
         '<footer class="reimbursement-form-footer" style="justify-content:flex-end"><button class="btn btn-blue reimbursement-submit" id="rhReimbursementSubmit" type="button" onclick="submitReimbursementRequest()">Ajukan</button></footer>'+
       '</section>'+
       '<aside class="card reimbursement-history-panel" aria-labelledby="rhReimbursementHistoryTitle">'+
@@ -13292,11 +13963,10 @@ function openReimbursementHistoryDetail(id,focusCancel){
 }
 function setReimbursementCategory(category){RH_REIMBURSEMENT_STATE.category=category==='TRANSPORT'?'TRANSPORT':'ENTERTAIN';paintReimbursementPage();}
 function updateReimbursementSubmitButton(){
-  var amountEl=document.getElementById('rhReimbursementAmount'),btn=document.getElementById('rhReimbursementSubmit'),noteLabel=document.getElementById('rhReimbursementNoteRequired'),overNote=document.getElementById('rhReimbursementOverNote');
+  var amountEl=document.getElementById('rhReimbursementAmount'),btn=document.getElementById('rhReimbursementSubmit'),noteLabel=document.getElementById('rhReimbursementNoteRequired');
   if(!amountEl||!btn)return;var amount=Number(amountEl.value||0),available=Number(reimbursementCategoryData().available||0),over=amount>available&&amount>0;
   btn.textContent=over?'Ajukan Over Budget':'Ajukan';btn.classList.toggle('over',over);
   if(noteLabel)noteLabel.textContent=over?'(wajib untuk Over Budget)':'(opsional)';
-  if(overNote){overNote.style.display=over?'block':'none';overNote.classList.toggle('is-visible',over);}
 }
 function submitReimbursementRequest(){
   if(!rhIsHybridUser()){toast('Reimbursement hanya tersedia untuk karyawan HYBRID dan Superadmin.');return;}
@@ -15518,8 +16188,8 @@ function loadApprPane() {
 function renderApprPane() {
   var r = DATA.appr;
   if (!r) { $('paneAppr').innerHTML = '<div class="empty">Memuat...</div>'; return; }
-  var na = (r.absensi || []).length, nc = (r.cuti || []).length, nr=(r.reimbursement||[]).length;
-  if (!na && !nc && !nr) {
+  var na = (r.absensi || []).length, nc = (r.cuti || []).length, nr = (r.reimbursement || []).length, ncp = (r.checkpoints || []).length;
+  if (!na && !nc && !nr && !ncp) {
     $('paneAppr').innerHTML = '<div class="empty"><svg class="big-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#DCEEDF"/><path d="M7 12.5l3.2 3.2L17 9" stroke="#007850" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Tidak ada pengajuan yang perlu disetujui.</div>';
     return;
   }
@@ -15527,14 +16197,31 @@ function renderApprPane() {
   if (na) html += '<div class="cat-item" style="cursor:pointer" onclick="openApprList(\'absensi\')"><div class="ci">' + nIcon('absensi') + '</div><b>Presensi</b><span class="n">' + na + CHEV + '</span></div>';
   if (nc) html += '<div class="cat-item" style="cursor:pointer" onclick="openApprList(\'cuti\')"><div class="ci" style="background:#EAF4EE;border-color:rgba(0,120,80,0.14)">' + nIcon('cuti') + '</div><b>Time Off</b><span class="n">' + nc + CHEV + '</span></div>';
   if (nr) html += '<div class="cat-item" style="cursor:pointer" onclick="openApprList(\'reimbursement\')"><div class="ci" style="background:#FFF5E8;border-color:rgba(183,121,50,0.18)">' + nIcon('bell') + '</div><b>Reimbursement</b><span class="n">' + nr + CHEV + '</span></div>';
+  if (ncp) html += '<div class="cat-item" style="cursor:pointer" onclick="openApprList(\'checkpoint\')"><div class="ci" style="background:#EEF5F0;border-color:rgba(0,120,80,0.14)">' + nIcon('check') + '</div><b>Checkpoint Sales</b><span class="n">' + ncp + CHEV + '</span></div>';
   $('paneAppr').innerHTML = html;
 }
+
+function actMobileCheckpointApproval(id, action, isCancelPending) {
+  id = String(id || '').trim();
+  if (!id) return;
+  var noteEl = document.getElementById('mobCpApprNote_' + id);
+  var note = String(noteEl && noteEl.value || '').trim();
+  if (action === 'REJECT' && !note) { toast('Catatan penolakan wajib diisi.'); if (noteEl) noteEl.focus(); return; }
+  var rpcFn = isCancelPending ? 'processCheckpointCancellation' : 'processCheckpointApproval';
+  api(rpcFn, [id, action, note], 25000).then(function (res) {
+    if (res && res.ok === false) throw new Error(res.message || 'Gagal memproses persetujuan checkpoint.');
+    toast((res && res.message) || 'Keputusan checkpoint tersimpan.');
+    try { rhReadInvalidateByFn(/^(rh_get_.*checkpoints|rh_get_pending_checkpoint_approvals|hr_get_dashboard_panels)$/i); } catch (e) {}
+    return refreshPending().then(function () { openApprList('checkpoint', { renderOnly: true }); });
+  }).catch(function (e) { toast((e && e.message) || 'Gagal memproses persetujuan checkpoint.'); });
+}
+window.actMobileCheckpointApproval = actMobileCheckpointApproval;
 
 function openApprList(kind, opts) {
   _backTo = 's-inbox';
   opts = opts || {};
-  var r = DATA.appr || { absensi: [], cuti: [], reimbursement: [] };
-  $('apprTitle').textContent = kind === 'absensi' ? 'Presensi' : (kind==='reimbursement'?'Reimbursement':'Time Off');
+  var r = DATA.appr || { absensi: [], cuti: [], reimbursement: [], checkpoints: [] };
+  $('apprTitle').textContent = kind === 'absensi' ? 'Presensi' : (kind === 'reimbursement' ? 'Reimbursement' : (kind === 'checkpoint' ? 'Checkpoint Sales' : 'Time Off'));
   var html = '';
   if (kind === 'absensi') {
     if (!(r.absensi || []).length) html = '<div class="empty">Tidak ada pengajuan presensi.</div>';
@@ -15549,6 +16236,23 @@ function openApprList(kind, opts) {
         ? (cs.isCancelPendingHr?'Pembatalan · Menunggu persetujuan Superadmin':'Pembatalan · Menunggu persetujuan atasan langsung')
         : (status==='PENDING_HR'||stage==='HR'?'Menunggu persetujuan Superadmin':'Menunggu persetujuan atasan langsung');
       return '<button type="button" class="req-item" style="cursor:pointer;width:100%;text-align:left;border:0;background:#fff" onclick="openMobileReimbursementById(\''+esc(id)+'\',true)"><span class="req-ava">R</span><span class="req-body"><b>'+esc(name)+'</b><span class="sub">'+esc(String(x.category||'').toUpperCase()==='ENTERTAIN'?'Entertain':'Transport')+' · '+esc(tglID(x.request_date||''))+' · '+esc(reimbursementMoney(x.amount||0))+'</span><span class="sub">'+esc(stageLabel)+'</span></span></button>';
+    }).join('');
+  } else if (kind === 'checkpoint') {
+    var cpList = r.checkpoints || [];
+    if (!cpList.length) html = '<div class="empty">Tidak ada pengajuan atau pembatalan Checkpoint Sales.</div>';
+    else html = cpList.map(function (x) {
+      var pres = rhCheckpointStatusPresentation(x);
+      var cs = rhNormalizeCancelState(x);
+      var cid = esc(String(x.id || ''));
+      return '<div class="req-item" style="display:block">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(x.employeeName || x.employeeId) + '</b><span class="pill warn" style="font-size:11px">' + esc(pres.text) + '</span></div>' +
+        '<div class="sub">' + esc(x.tanggalDisplay) + (x.transportMode ? ' · ' + esc(x.transportMode) : '') + '</div>' +
+        '<div class="sub">' + esc(x.startFrom || '-') + ' → ' + esc(x.companyFirm || x.arrivedCoord || '-') + '</div>' +
+        (x.cancelReason ? '<div class="sub" style="color:#B45309">Alasan pembatalan: ' + esc(x.cancelReason) + '</div>' : '') +
+        '<div style="margin-top:8px"><input id="mobCpApprNote_' + cid + '" type="text" placeholder="Catatan (wajib bila tolak)" style="width:100%;padding:8px 10px;border:1px solid #D8E3DA;border-radius:8px;font-size:12px">' +
+        '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-blue" style="padding:8px 14px;font-size:12px" onclick="actMobileCheckpointApproval(\'' + cid + '\',\'APPROVE\',' + (cs.isCancelPending ? 'true' : 'false') + ')">Setujui</button>' +
+        '<button type="button" class="btn btn-ghost" style="padding:8px 14px;font-size:12px;color:#B42318;border-color:#F3C6C3" onclick="actMobileCheckpointApproval(\'' + cid + '\',\'REJECT\',' + (cs.isCancelPending ? 'true' : 'false') + ')">Tolak</button></div></div>' +
+      '</div>';
     }).join('');
   } else {
     if (!(r.cuti || []).length) html = '<div class="empty">Tidak ada pengajuan Time Off.</div>';
@@ -17363,6 +18067,7 @@ function downloadAppHtml() {
         </div>
         <div class="rk-notif-tabs" role="tablist" aria-label="Jenis notifikasi"><button type="button" class="on" id="rkNotifTabApprovals" data-rk-notif-tab="approvals" role="tab" aria-selected="true">Perlu persetujuan <span id="rkNotifApprovalCount">0</span></button><button type="button" id="rkNotifTabPersonal" data-rk-notif-tab="personal" role="tab" aria-selected="false">Untuk Anda <span id="rkNotifPersonalCount">0</span></button></div>
         <div class="rk-notif-list" id="rkNotifList"><div class="rk-empty">Buka notifikasi untuk memuat pembaruan.</div></div>
+        <div class="rk-notif-reminder-bar" id="rkNotifReminderBar"></div>
       </section>
     </div>
     <div class="rk-user-wrap">
@@ -17437,6 +18142,7 @@ function downloadAppHtml() {
     </section>
     <section class="rk-page" id="rkp-incentive-employee"></section>
     <section class="rk-page" id="rkp-incentive-audit"></section>
+    <section class="rk-page" id="rkp-dbmigration"></section>
   </main>
 </div>
 
@@ -17510,6 +18216,7 @@ function downloadAppHtml() {
     'incentive-settings': ['Setting Insentif', ''],
     'incentive-employee': ['Rekap Insentif', ''],
     'incentive-audit': ['Audit Insentif', ''],
+    dbmigration: ['Migrasi & Backup DB', ''],
   };
   var cur = 'dash';
   var empUI = { q: '', org: '', st: '', viewMode: 'AKTIF', sortKey: '', sortDir: 'asc', fullList: [], directoryError: '', selected: null, detailTab: 'personal', personalTab: 'basic', relationTab: 'approval', detailExtraByNik: Object.create(null), detailExtraLoadedByNik: Object.create(null), detailExtraLoadingByNik: Object.create(null), cacheAt: 0, loading: false };
@@ -17680,7 +18387,7 @@ function downloadAppHtml() {
     }
   }
 
-  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'announcement', 'roleaccess', 'timeoffattach', 'attset', 'calendar', 'manage', 'users', 'lap'];
+  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'announcement', 'roleaccess', 'timeoffattach', 'attset', 'calendar', 'manage', 'users', 'lap', 'dbmigration'];
   function updateTopDashDecor(isDashActive) {
     var topBar = document.querySelector('#rhDesk .rk-top');
     var decor = document.getElementById('rkTopDashDecor');
@@ -17777,6 +18484,7 @@ function downloadAppHtml() {
       lap: ['Laporan HR', ''],
       manage: ['Manajemen Data', ''],
       reimbursementRequest: ['Pengajuan Reimbursement', ''],
+      dbmigration: ['Migrasi & Backup DB', ''],
     };
     var heading = headerTitles[p] || null;
     var limitedAccess = !desktopPageAllowed(p);
@@ -17813,6 +18521,7 @@ function downloadAppHtml() {
       if (p === 'incentive-settings') renderIncentiveSettingsPage();
       if (p === 'incentive-employee') renderIncentiveEmployeePage();
       if (p === 'incentive-audit') renderIncentiveAuditPage();
+      if (p === 'dbmigration') renderDbMigrationPage();
     }
     if (p === 'reimbursementRequest') renderDesktopReimbursementRequest();
     if (p === 'timeoffRequest') renderTimeOffRequestPage(timeOffRequestGroup);
@@ -17932,6 +18641,15 @@ function downloadAppHtml() {
         icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
       }
     ];
+    if (desktopRole() === 'SUPERADMIN') {
+      cards.push({
+        p: 'dbmigration',
+        title: 'Migrasi & Backup DB',
+        badge: 'Full Backup · Drive',
+        tone: 'emerald',
+        icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 5v6c0 1.66-4 3-9 3s-9-1.34-9-3V5"/><path d="M21 11v6c0 1.66-4 3-9 3s-9-1.34-9-3v-6"/></svg>'
+      });
+    }
     root.innerHTML =
       '<div class="rk-settings-grid">' +
       cards.map(function (c) {
@@ -19393,7 +20111,7 @@ function downloadAppHtml() {
             if (document.getElementById('rkAdjustEmployee')) document.getElementById('rkAdjustEmployee').value = rowNik || adminManageUI.nik || '';
             document.getElementById('rkAdjustDate').value = pick.getAttribute('data-date') || '';
             document.getElementById('rkAdjustType').value = pick.getAttribute('data-type') || 'MASUK';
-            document.getElementById('rkAdjustTime').value = (pick.getAttribute('data-time') || '').slice(0, 5);
+            setAdjustTime24(pick.getAttribute('data-time') || '');
             if (document.getElementById('rkAdjustArea')) document.getElementById('rkAdjustArea').value = meta.formArea || '';
             if (document.getElementById('rkAdjustOutside')) document.getElementById('rkAdjustOutside').value = meta.isOutside ? 'LUAR_KANTOR' : 'DALAM_KANTOR';
             if (document.getElementById('rkAdjustMode')) document.getElementById('rkAdjustMode').value = meta.mode || 'REGULER';
@@ -19663,7 +20381,11 @@ function downloadAppHtml() {
           '<label>Aksi<select id="rkAdjustAction" class="rk-in"><option value="INSERT">Tambah absensi</option><option value="UPDATE">Ubah data absensi</option></select></label>' +
           '<label>Jenis<select id="rkAdjustType" class="rk-in"><option value="MASUK">Clock In</option><option value="PULANG">Clock Out</option></select></label>' +
           '<label>Tanggal<input id="rkAdjustDate" class="rk-in" type="date" required></label>' +
-          '<label>Jam<input id="rkAdjustTime" class="rk-in" type="time" required></label>' +
+          '<label>Jam (24 Jam)<div class="rk-time24-wrap"><select id="rkAdjustHour" class="rk-in" aria-label="Jam 24h">' +
+            Array.from({ length: 24 }, function (_, i) { var hh = String(i).padStart(2, '0'); return '<option value="' + hh + '">' + hh + '</option>'; }).join('') +
+            '</select><span>:</span><select id="rkAdjustMinute" class="rk-in" aria-label="Menit">' +
+            Array.from({ length: 60 }, function (_, i) { var mm = String(i).padStart(2, '0'); return '<option value="' + mm + '">' + mm + '</option>'; }).join('') +
+            '</select><input id="rkAdjustTime" type="hidden" value="08:00"></div></label>' +
           '<label>Area<select id="rkAdjustArea" class="rk-in">' + areaOpts + '</select></label>' +
           '<label>Status Lokasi<select id="rkAdjustOutside" class="rk-in"><option value="AUTO">Otomatis</option><option value="DALAM_KANTOR">Dalam Kantor</option><option value="LUAR_KANTOR">Luar Kantor / Dinas Luar</option></select></label>' +
           '<label>Mode Kehadiran<select id="rkAdjustMode" class="rk-in"><option value="REGULER">Reguler</option><option value="PIKET">Piket</option><option value="STANDBY">Standby</option></select></label>' +
@@ -19680,7 +20402,7 @@ function downloadAppHtml() {
             var empInfo = manageEmployeeLabel(nik, row);
             var d = String(row.tanggal || '').slice(0, 10);
             var typ = String(row.tipe || 'MASUK').toUpperCase();
-            var tm = String(row.jam || '').slice(0, 5);
+            var tm = typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(row.jam || '') : String(row.jam || '').slice(0, 5);
             var st = row.statusApproval || row.status_approval || '—';
             var meta = row._meta || rhParseAttendanceAdjustmentMeta(row);
             html += '<tr><td><b>' + escH(empInfo.nama) + '</b><small class="rk-manage-subline">' + escH(empInfo.nik) + '</small></td><td>' + escH(manageDate(d)) + '</td><td>' + escH(tm) + '</td><td>' + escH(typ === 'MASUK' ? 'Clock In' : 'Clock Out') + '</td><td><b>' + escH(meta.locationLabel) + '</b><small class="rk-manage-subline">' + escH(meta.modeLabel) + '</small></td><td>' + escH(String(st).replace(/_/g, ' ')) + '</td><td>' + escH(meta.cleanNote || '—') + '</td><td><button type="button" class="rk-manage-pick" data-rk-adjust-pick="1" data-nik="' + escH(empInfo.nik) + '" data-id="' + escH(id) + '" data-date="' + escH(d) + '" data-type="' + escH(typ) + '" data-time="' + escH(tm) + '">Pilih</button></td></tr>';
@@ -19688,6 +20410,8 @@ function downloadAppHtml() {
           html += '</tbody></table></div>';
         }
         content.innerHTML = html;
+        bindAdjustTime24();
+        setAdjustTime24('08:00');
         rhAttachTableSearch('rkManageSearch', function () { return content.querySelector('.rk-manage-table'); }, { onQuery: function (q) { adminManageUI.q = q; } });
         var adjustForm = document.getElementById('rkAttendanceAdjustForm');
         if (adjustForm && !adjustForm.__rhSubmitBound) { adjustForm.__rhSubmitBound = true; adjustForm.addEventListener('submit', function (ev) { ev.preventDefault(); adminSaveAttendanceAdjustment(); }); }
@@ -19696,7 +20420,7 @@ function downloadAppHtml() {
           document.getElementById('rkAdjustAction').value = 'INSERT';
           document.getElementById('rkAdjustAttendanceId').value = '';
           document.getElementById('rkAdjustDate').value = '';
-          document.getElementById('rkAdjustTime').value = '';
+          setAdjustTime24('08:00');
           if (document.getElementById('rkAdjustArea')) document.getElementById('rkAdjustArea').value = '';
           if (document.getElementById('rkAdjustOutside')) document.getElementById('rkAdjustOutside').value = 'AUTO';
           if (document.getElementById('rkAdjustMode')) document.getElementById('rkAdjustMode').value = 'REGULER';
@@ -19716,7 +20440,8 @@ function downloadAppHtml() {
           var meta = row._meta || rhParseAttendanceAdjustmentMeta(row);
           var rowId = String(row.id || '').trim();
           var rowSelCls = (rowId && adminManageUI.selectedIds && adminManageUI.selectedIds[rowId]) ? ' class="rk-manage-row-selected"' : '';
-          html += '<tr' + rowSelCls + '>' + manageSelectCellTd(rowId) + '<td><b>' + escH(empInfo.nama) + '</b><small class="rk-manage-subline">' + escH(empInfo.nik) + '</small></td><td>' + escH(manageDate(row.tanggal)) + '</td><td>' + escH(String(row.jam || '').slice(0,5) || '—') + '</td><td>' + escH(row.tipe === 'MASUK' ? 'Clock In' : (row.tipe === 'PULANG' ? 'Clock Out' : row.tipe || '—')) + '</td><td><b>' + escH(meta.locationLabel) + '</b><small class="rk-manage-subline">' + escH(meta.modeLabel) + '</small></td><td>' + escH(String(status).replace(/_/g, ' ')) + '</td><td>' + manageDeleteButton('attendance', row.id) + '</td></tr>';
+          var tmFmt = (typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(row.jam || '') : String(row.jam || '').slice(0, 5)) || '—';
+          html += '<tr' + rowSelCls + '>' + manageSelectCellTd(rowId) + '<td><b>' + escH(empInfo.nama) + '</b><small class="rk-manage-subline">' + escH(empInfo.nik) + '</small></td><td>' + escH(manageDate(row.tanggal)) + '</td><td>' + escH(tmFmt) + '</td><td>' + escH(row.tipe === 'MASUK' ? 'Clock In' : (row.tipe === 'PULANG' ? 'Clock Out' : row.tipe || '—')) + '</td><td><b>' + escH(meta.locationLabel) + '</b><small class="rk-manage-subline">' + escH(meta.modeLabel) + '</small></td><td>' + escH(String(status).replace(/_/g, ' ')) + '</td><td>' + manageDeleteButton('attendance', row.id) + '</td></tr>';
         });
         html += '</tbody></table></div>';
       } else if (adminManageUI.tab === 'timeoff') {
@@ -19725,10 +20450,11 @@ function downloadAppHtml() {
           var empInfo = manageEmployeeLabel(nik, row);
           var info = rhFormatManageTimeOffRow(row);
           var isSel = !!(info.id && adminManageUI.selectedIds && adminManageUI.selectedIds[info.id]);
+          var reqTime24 = typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(info.requestedTime || '') : info.requestedTime;
           html += '<tr class="rk-manage-row-click' + (isSel ? ' rk-manage-row-selected' : '') + '" data-rk-manage-timeoff-id="' + escH(info.id) + '">' +
             manageSelectCellTd(info.id) +
             '<td><b>' + escH(empInfo.nama) + '</b><small class="rk-manage-subline">' + escH(empInfo.nik) + '</small></td>' +
-            '<td><b>' + escH(info.requestedDate) + '</b><small class="rk-manage-subline">' + escH(info.requestedTime) + (info.id ? ' · #' + escH(info.id) : '') + '</small></td>' +
+            '<td><b>' + escH(info.requestedDate) + '</b><small class="rk-manage-subline">' + escH(reqTime24) + (info.id ? ' · #' + escH(info.id) : '') + '</small></td>' +
             '<td><b>' + escH(info.policyLabel) + '</b><span class="rk-manage-reason-clip" title="' + escH(info.reasonText) + '">' + escH(info.reasonText) + '</span></td>' +
             '<td>' + escH(info.periodLabel) + '</td>' +
             '<td>' + escH(info.durationLabel) + '</td>' +
@@ -19755,7 +20481,7 @@ function downloadAppHtml() {
           if (!tmRaw && row.tanggalDisplay && String(row.tanggalDisplay).indexOf(' ') >= 0) {
             tmRaw = String(row.tanggalDisplay).split(' ').slice(1).join(' ');
           }
-          var tmStr = tmRaw.slice(0, 5);
+          var tmStr = typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(tmRaw) : tmRaw.slice(0, 5);
           var cust = [row.companyFirm || row.company_firm || row.customerName || row.customer_name, row.picClient || row.pic_client].filter(Boolean).join(' · ') || row.remarks || '—';
           var loc = [row.startFrom || row.start_from, row.arrivedCoord || row.arrived_coord || row.address].filter(Boolean).join(' → ') || '—';
           var noteTxt = [row.transportMode || row.transport_mode, row.remarks, row.note || row.notes || row.catatan].filter(Boolean).join(' · ') || '—';
@@ -19763,7 +20489,7 @@ function downloadAppHtml() {
           var rowSelCls = (cpId && adminManageUI.selectedIds && adminManageUI.selectedIds[cpId]) ? ' class="rk-manage-row-selected"' : '';
           html += '<tr' + rowSelCls + '>' + manageSelectCellTd(cpId) +
             '<td><b>' + escH(empInfo.nama) + '</b><small class="rk-manage-subline">' + escH(empInfo.nik) + '</small></td>' +
-            '<td><b>' + escH(dtStr) + '</b><small class="rk-manage-subline">' + escH(tmStr || '—') + (row.nomor ? ' · #' + escH(row.nomor) : '') + (row._localOnly ? ' · Lokal' : '') + '</small></td>' +
+            '<td><b>' + escH(dtStr) + '</b><small class="rk-manage-subline">' + escH(tmStr || '—') + (row.nomor && row.nomor !== '—' ? ' · #' + escH(row.nomor) : '') + (row._localOnly ? ' · Lokal' : '') + '</small></td>' +
             '<td>' + escH(cust) + '</td>' +
             '<td>' + escH(loc) + '</td>' +
             '<td>' + escH(noteTxt) + '</td>' +
@@ -19780,12 +20506,33 @@ function downloadAppHtml() {
       if (loadSerial === adminManageUI.loadSerial) adminManageUI.loading = false;
     }
   }
+  function setAdjustTime24(tm) {
+    var clean = typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(tm || '') : String(tm || '').slice(0, 5);
+    var parts = /^(\d{2}):(\d{2})$/.test(clean) ? clean.split(':') : ['08', '00'];
+    var hEl = document.getElementById('rkAdjustHour'), mEl = document.getElementById('rkAdjustMinute'), hid = document.getElementById('rkAdjustTime');
+    if (hEl) hEl.value = parts[0];
+    if (mEl) mEl.value = parts[1];
+    if (hid) hid.value = parts[0] + ':' + parts[1];
+  }
+  function bindAdjustTime24() {
+    var hEl = document.getElementById('rkAdjustHour'), mEl = document.getElementById('rkAdjustMinute'), hid = document.getElementById('rkAdjustTime');
+    if (!hEl || !mEl || hEl.__rhBound24) return;
+    hEl.__rhBound24 = true;
+    function sync() { if (hid) hid.value = String(hEl.value || '08').padStart(2, '0') + ':' + String(mEl.value || '00').padStart(2, '0'); }
+    hEl.addEventListener('change', sync);
+    mEl.addEventListener('change', sync);
+    sync();
+  }
   async function adminSaveAttendanceAdjustment() {
     if (desktopRole() !== 'SUPERADMIN') { rkToast('Hanya Superadmin yang dapat menyesuaikan data absensi.'); return; }
     var empEl = document.getElementById('rkAdjustEmployee'), actionEl = document.getElementById('rkAdjustAction'), idEl = document.getElementById('rkAdjustAttendanceId'), dateEl = document.getElementById('rkAdjustDate'), typeEl = document.getElementById('rkAdjustType'), timeEl = document.getElementById('rkAdjustTime'), reasonEl = document.getElementById('rkAdjustReason');
     if (!actionEl || !dateEl || !typeEl || !timeEl || !reasonEl) return;
+    bindAdjustTime24();
     var targetNik = String((empEl && empEl.value) || adminManageUI.nik || '').trim();
-    var action = actionEl.value, reason = String(reasonEl.value || '').trim(), date = dateEl.value, tm = timeEl.value;
+    var hVal = document.getElementById('rkAdjustHour') ? document.getElementById('rkAdjustHour').value : '';
+    var mVal = document.getElementById('rkAdjustMinute') ? document.getElementById('rkAdjustMinute').value : '';
+    var tm = (hVal && mVal) ? (hVal + ':' + mVal) : (typeof window.rhFormatTime24 === 'function' ? window.rhFormatTime24(timeEl.value) : timeEl.value);
+    var action = actionEl.value, reason = String(reasonEl.value || '').trim(), date = dateEl.value;
     var areaVal = String((document.getElementById('rkAdjustArea') || {}).value || '').trim();
     var outMode = String((document.getElementById('rkAdjustOutside') || {}).value || 'AUTO');
     var attMode = String((document.getElementById('rkAdjustMode') || {}).value || 'REGULER').toUpperCase();
@@ -21612,8 +22359,14 @@ function downloadAppHtml() {
     }
     if (!shade.dataset.eventsBound) {
       shade.dataset.eventsBound = '1';
+      shade.addEventListener('pointerdown', function (e) { shade.dataset.downOnBackdrop = (e.target === shade) ? '1' : '0'; });
       shade.addEventListener('click', function (e) {
-        if (e.target === shade || (e.target.closest && e.target.closest('[data-emp-close]'))) { empCloseModal('rkEmpProfileShade'); return; }
+        if ((e.target === shade && shade.dataset.downOnBackdrop === '1') || (e.target.closest && e.target.closest('[data-emp-close]'))) {
+          shade.dataset.downOnBackdrop = '0';
+          empCloseModal('rkEmpProfileShade');
+          return;
+        }
+        shade.dataset.downOnBackdrop = '0';
         var tab = e.target.closest && e.target.closest('[data-emp-detail-tab]');
         if (tab) { empUI.detailTab = tab.getAttribute('data-emp-detail-tab'); empRenderDetailsModal(); return; }
         var sub = e.target.closest && e.target.closest('[data-emp-personal-tab]');
@@ -21637,6 +22390,22 @@ function downloadAppHtml() {
     var v = value === null || value === undefined ? '' : String(value);
     if (type === 'textarea') return '<div class="rk-emp-edit-field ' + (extra || '') + '"><label for="' + id + '">' + escH(label) + '</label><textarea id="' + id + '" rows="2">' + escH(v) + '</textarea></div>';
     return '<div class="rk-emp-edit-field ' + (extra || '') + '"><label for="' + id + '">' + escH(label) + '</label><input id="' + id + '" type="' + (type || 'text') + '" value="' + escH(type === 'date' ? empDateISO(v) : v) + '"></div>';
+  }
+  function empComboSelect(label, id, fieldKey, value, extra) {
+    var raw = String(value == null ? '' : value).trim();
+    var clean = /^[-—]+$/.test(raw) || /^belum diisi$/i.test(raw) ? '' : raw;
+    var options = typeof window.rhEmpComboOptions === 'function' ? window.rhEmpComboOptions(fieldKey, empCurrentList().map(empNormalize), clean) : (clean ? [clean] : []);
+    var matchedOpt = options.find(function (o) { return o.toLowerCase() === clean.toLowerCase(); }) || '';
+    var selectHtml = '<select id="' + id + '" data-emp-combo="1">' +
+      '<option value=""' + (!clean ? ' selected' : '') + '>— Pilih ' + escH(label.toLowerCase()) + ' —</option>' +
+      options.map(function (o) {
+        var sel = matchedOpt && o.toLowerCase() === matchedOpt.toLowerCase();
+        return '<option value="' + escH(o) + '"' + (sel ? ' selected' : '') + '>' + escH(o) + '</option>';
+      }).join('') +
+      '<option value="__OTHER__">+ Lainnya (ketik manual)...</option>' +
+      '</select>' +
+      '<input id="' + id + 'Custom" type="text" value="" placeholder="Ketik ' + escH(label.toLowerCase()) + '..." style="display:none;margin-top:6px">';
+    return '<div class="rk-emp-edit-field ' + (extra || '') + '"><label for="' + id + '">' + escH(label) + '</label>' + selectHtml + '</div>';
   }
   function empGenderKey(value) {
     var v = String(value || '').trim().toLowerCase();
@@ -21684,24 +22453,57 @@ function downloadAppHtml() {
   function empOpenEditor(nik, mode) {
     if (!canEditMasterData()) { rkToast('Akses lihat saja. Akun ini tidak diizinkan mengubah data karyawan.'); return; }
     var isAdd = mode === 'add';
-    var x = isAdd ? empNormalize({employee_id:'', nama:'', employment_status:'Contract', status_akun:'AKTIF', role:'KARYAWAN'}) : empFind(nik);
-    if (!x) { rkToast('Data karyawan tidak ditemukan.'); return; }
+    var baseEmp = isAdd ? empNormalize({employee_id:'', nama:'', employment_status:'Contract', status_akun:'AKTIF', role:'KARYAWAN'}) : empFind(nik);
+    if (!baseEmp) { rkToast('Data karyawan tidak ditemukan.'); return; }
+    var x = isAdd ? baseEmp : empMitraMergedEmployee(baseEmp, empUI.detailExtraByNik[baseEmp.nik] || {});
     var shade = document.getElementById('rkEmpEditShade');
-    if (!shade) { shade=document.createElement('div'); shade.id='rkEmpEditShade'; shade.className='rk-emp-modal-shade'; document.body.appendChild(shade); shade.addEventListener('click',function(e){if(e.target===shade || (e.target.closest&&e.target.closest('[data-emp-edit-close]')))empCloseModal('rkEmpEditShade'); if(e.target.closest&&e.target.closest('[data-emp-edit-save]'))empSaveEditor();}); shade.addEventListener('keydown',function(e){if(e.key==='Escape')empCloseModal('rkEmpEditShade');}); }
+    if (!shade) {
+      shade = document.createElement('div');
+      shade.id = 'rkEmpEditShade';
+      shade.className = 'rk-emp-modal-shade';
+      document.body.appendChild(shade);
+      shade.addEventListener('pointerdown', function (e) { shade.dataset.downOnBackdrop = (e.target === shade) ? '1' : '0'; });
+      shade.addEventListener('click', function (e) {
+        if ((e.target === shade && shade.dataset.downOnBackdrop === '1') || (e.target.closest && e.target.closest('[data-emp-edit-close]'))) {
+          shade.dataset.downOnBackdrop = '0';
+          empCloseModal('rkEmpEditShade');
+          return;
+        }
+        shade.dataset.downOnBackdrop = '0';
+        if (e.target.closest && e.target.closest('[data-emp-edit-save]')) empSaveEditor();
+      });
+      shade.addEventListener('change', function (e) {
+        var sel = e.target;
+        if (!sel || !sel.matches || !sel.matches('select[data-emp-combo]')) return;
+        var customEl = document.getElementById(sel.id + 'Custom');
+        if (!customEl) return;
+        var isOther = sel.value === '__OTHER__';
+        customEl.style.display = isOther ? 'block' : 'none';
+        if (isOther) customEl.focus();
+      });
+      shade.addEventListener('keydown', function (e) { if (e.key === 'Escape') empCloseModal('rkEmpEditShade'); });
+    }
     var managerId = String(x.atasanId || '');
     var managerOptions = '<option value="">— Tidak ada —</option>' + empCurrentList().map(empNormalize).filter(function(y){return y.nik && y.nik!==x.nik;}).map(function(y){return '<option value="'+escH(y.nik)+'"'+(y.nik===managerId?' selected':'')+'>'+escH(y.nama)+' ('+escH(y.nik)+')</option>';}).join('');
-    var roleField = isAdd ? '<div class="rk-emp-edit-field"><label for="edRole">Peran Sistem</label><select id="edRole"><option value="KARYAWAN" selected>Karyawan</option><option value="APPROVER">Approver</option><option value="ADMIN">Administrator</option><option value="SUPERADMIN">Superadmin</option></select><small style="display:block;margin-top:6px;color:#64756b;line-height:1.45">Approver aktif otomatis setelah minimal satu karyawan aktif menetapkannya sebagai Atasan Langsung. Peran dasar yang disimpan tetap Karyawan.</small></div>' : '';
+    var curRole = String(x.role || 'KARYAWAN').trim().toUpperCase();
+    var canSetRole = desktopRole() === 'SUPERADMIN';
+    var roleField = '<div class="rk-emp-edit-field"><label for="edRole">Peran Sistem</label><select id="edRole"' + (!isAdd && !canSetRole ? ' disabled' : '') + '>' +
+      '<option value="KARYAWAN"' + (curRole === 'KARYAWAN' || curRole === 'APPROVER' ? ' selected' : '') + '>Karyawan</option>' +
+      (isAdd ? '<option value="APPROVER">Approver</option>' : '') +
+      '<option value="ADMIN"' + (curRole === 'ADMIN' || curRole === 'HR' ? ' selected' : '') + '>Administrator</option>' +
+      '<option value="SUPERADMIN"' + (curRole === 'SUPERADMIN' ? ' selected' : '') + '>Superadmin</option>' +
+      '</select></div>';
     shade.innerHTML = '<section class="rk-emp-modal rk-emp-editor-modal" role="dialog" aria-modal="true" aria-labelledby="rkEmpEditorTitle"><header class="rk-emp-modal-head"><div><h2 id="rkEmpEditorTitle">' + (isAdd ? 'Tambah Karyawan' : 'Ubah Profil Karyawan') + '</h2><p>' + (isAdd ? 'Buat data karyawan baru' : escH(x.nama) + ' · ' + escH(x.nik)) + '</p></div><button class="rk-emp-modal-close" type="button" data-emp-edit-close aria-label="Tutup">×</button></header><div class="rk-emp-modal-content">' +
       '<div class="rk-emp-form-section"><h3>Data Pekerjaan</h3><div class="rk-emp-edit-grid">' +
-      empEditorField('ID Karyawan','edNik',x.nik,'text','') + empEditorField('Nama Lengkap','edName',x.nama,'text','') + empEditorField('Departemen','edDepartment',x.department,'text','') + '<div class="rk-emp-edit-field"><label for="edBranch">Cabang (jadwal presensi)</label><select id="edBranch">'+(isAdd?'<option value="" selected>Pilih cabang</option>':'')+profileBranchOptions(x.branch,false,true)+'</select></div>' +
-      empEditorField('Level Jabatan','edJobLevel',x.job_level,'text','') + empEditorField('Jabatan','edJobPosition',x.job_position,'text','') + empEditorField('Kode Jabatan','edJobCode',x.jobCode,'text','') + empEditorField('Golongan','edGrade',x.grade,'text','') + empEditorField('Kelas','edClass',x.class,'text','') +
+      empEditorField('ID Karyawan','edNik',x.nik,'text','') + empEditorField('Nama Lengkap','edName',x.nama,'text','') + empComboSelect('Departemen','edDepartment','department',x.department,'') + '<div class="rk-emp-edit-field"><label for="edBranch">Cabang (jadwal presensi)</label><select id="edBranch">'+(isAdd?'<option value="" selected>Pilih cabang</option>':'')+profileBranchOptions(x.branch,false,true)+'</select></div>' +
+      empComboSelect('Level Jabatan','edJobLevel','jobLevel',x.job_level,'') + empComboSelect('Jabatan','edJobPosition','jobPosition',x.job_position,'') + empComboSelect('Kode Jabatan','edJobCode','jobCode',x.jobCode,'') + empComboSelect('Golongan','edGrade','grade',x.grade,'') + empComboSelect('Kelas','edClass','className',x.class,'') +
       empEmploymentStatusSelect(x.employment_status) + roleField +
       '<div class="rk-emp-edit-field"><label for="edManager">Atasan Langsung</label><select id="edManager">' + managerOptions + '</select></div>' +
       empEditorField('Tanggal Bergabung','edJoinDate',x.joinDate,'date','') + empEditorField('Tanggal Mutasi','edTransferDate',x.transferDate,'date','') + empEditorField('Tanggal Awal Kontrak','edContractStart',x.contractStartDate,'date','') + empEditorField('Tanggal Akhir Kontrak','edContractEnd',x.contractEndDate,'date','') +
-      '</div></div>' + (!isAdd && String(x.akun || '').toUpperCase() === 'AKTIF' ? '<div class="rk-emp-form-section"><h3>Foto Karyawan</h3><div class="rk-emp-photo-editor"><div data-emp-photo-preview>' + empAvatarMarkup(x, true) + '</div><div><p>Upload foto baru atau ganti foto saat ini. Gunakan satu wajah yang terlihat jelas, seperti alur foto profil.</p><button type="button" class="rk-btn ghost" data-emp-photo-pick>📷 Unggah / Ganti Foto</button></div></div></div>' : '') + '<div class="rk-emp-form-section"><h3>Data Pribadi</h3><div class="rk-emp-edit-grid">' +
+      '</div></div>' + (!isAdd && String(x.akun || '').toUpperCase() === 'AKTIF' ? '<div class="rk-emp-form-section"><h3>Foto Karyawan</h3><div class="rk-emp-photo-editor"><div data-emp-photo-preview>' + empAvatarMarkup(x, true) + '</div><div><p>Upload foto baru atau ganti foto saat ini. Gunakan satu wajah yang terlihat jelas.</p><button type="button" class="rk-btn ghost" data-emp-photo-pick>📷 Unggah / Ganti Foto</button></div></div></div>' : '') + '<div class="rk-emp-form-section"><h3>Data Pribadi</h3><div class="rk-emp-edit-grid">' +
       empEditorField('No. KTP','edKtp',x.ktpNumber,'text','') + empEditorField('Tempat Lahir','edBirthPlace',x.placeOfBirth,'text','') + empEditorField('Tanggal Lahir','edBirthDate',x.birthDate,'date','') + empEditorField('Nomor Telepon','edPhone',x.phone,'text','') + empEditorField('Email','edEmail',x.email,'email','') +
-      empEditorField('Pendidikan','edEducation',x.education,'text','') + empGenderSelect(x.gender) + empEditorField('Agama','edReligion',x.religion,'text','') + empEditorField('Status Pernikahan','edMaritalStatus',x.maritalStatus,'text','') +
-      empEditorField('Alamat','edAddress',x.address,'textarea','full') + empEditorField('NPWP','edNpwp',x.npwp,'text','') + empEditorField('BPJS Kesehatan','edBpjsHealth',x.bpjsKesehatan,'text','') + empEditorField('BPJS Ketenagakerjaan','edBpjsWork',x.bpjsKetenagakerjaan,'text','') + empEditorField('Nama Bank','edBankName',x.bankName,'text','') + empEditorField('Nomor Rekening','edBankAccount',x.bankAccount,'text','') +
+      empComboSelect('Pendidikan','edEducation','education',x.education,'') + empGenderSelect(x.gender) + empComboSelect('Agama','edReligion','religion',x.religion,'') + empComboSelect('Status Pernikahan','edMaritalStatus','maritalStatus',x.maritalStatus,'') +
+      empEditorField('Alamat','edAddress',x.address,'textarea','full') + empEditorField('NPWP','edNpwp',x.npwp,'text','') + empEditorField('BPJS Kesehatan','edBpjsHealth',x.bpjsKesehatan,'text','') + empEditorField('BPJS Ketenagakerjaan','edBpjsWork',x.bpjsKetenagakerjaan,'text','') + empComboSelect('Nama Bank','edBankName','bankName',x.bankName,'') + empEditorField('Nomor Rekening','edBankAccount',x.bankAccount,'text','') +
       '</div></div><div class="rk-emp-editor-actions"><button type="button" class="rk-btn ghost" data-emp-edit-close>Batal</button><button type="button" class="rk-btn" data-emp-edit-save>' + (isAdd ? 'Buat Karyawan' : 'Simpan Perubahan') + '</button></div><div id="rkEmpEditMsg" class="rk-emp-edit-message"></div></div></section>';
     var idInput = document.getElementById('edNik'); if (idInput) idInput.readOnly = !isAdd;
     shade.classList.add('on'); shade.dataset.employeeId=x.nik; shade.dataset.mode = isAdd ? 'add' : 'edit'; shade.dataset.created = '0';
@@ -21719,8 +22521,6 @@ function downloadAppHtml() {
       try { picker.call(window, x.nik, x.nama); }
       catch (photoError) { rkToast('Foto karyawan gagal dibuka: ' + (photoError && photoError.message || photoError)); }
     });
-    // Enrich branch options without replacing the select node or losing its value.
-    // The selected branch remains visible even if it is no longer present in active locations.
     api('getLokasiKantor', [], 20000).then(function (r) {
       var rows = r && Array.isArray(r.list) ? r.list : null;
       if (!rows || !shade.classList.contains('on') || shade.dataset.employeeId !== String(x.nik || '') || (shade.dataset.mode || '') !== (isAdd ? 'add' : 'edit')) return;
@@ -21742,10 +22542,16 @@ function downloadAppHtml() {
   function empSaveEditor() {
     if (!canEditMasterData()) { rkToast('Akses lihat saja. Akun ini tidak diizinkan mengubah data karyawan.'); return; }
     var shade=document.getElementById('rkEmpEditShade'); if(!shade || !shade.classList.contains('on')) return;
-    var val=function(id){var e=document.getElementById(id); return e ? String(e.value||'').trim() : '';};
+    var val=function(id){
+      var e=document.getElementById(id); if(!e) return '';
+      var custom=document.getElementById(id+'Custom');
+      if (custom && typeof window.rhEmpComboValue === 'function') return window.rhEmpComboValue(e.value, custom.value);
+      return String(e.value||'').trim();
+    };
     var mode = shade.dataset.mode || 'edit';
     if (mode === 'add' && shade.dataset.created === '1') { empCloseModal('rkEmpEditShade'); return; }
-    var data={nik:val('edNik'),nama:val('edName'),department:val('edDepartment'),branch:val('edBranch'),jobLevel:val('edJobLevel'),jobPosition:val('edJobPosition'),jobCode:val('edJobCode'),grade:val('edGrade'),className:val('edClass'),employmentStatus:val('edEmploymentStatus'),approvalLineId:val('edManager'),joinDate:val('edJoinDate'),transferDate:val('edTransferDate'),contractStartDate:val('edContractStart'),contractEndDate:val('edContractEnd'),ktpNumber:val('edKtp'),placeOfBirth:val('edBirthPlace'),birthDate:val('edBirthDate'),phone:val('edPhone'),email:val('edEmail'),education:val('edEducation'),gender:val('edGender'),religion:val('edReligion'),maritalStatus:val('edMaritalStatus'),address:val('edAddress'),npwp:val('edNpwp'),bpjsKesehatan:val('edBpjsHealth'),bpjsKetenagakerjaan:val('edBpjsWork'),bankName:val('edBankName'),bankAccount:val('edBankAccount')};
+    var requestedRole = String(val('edRole') || '').toUpperCase();
+    var data={nik:val('edNik'),nama:val('edName'),role:(desktopRole()==='SUPERADMIN'&&requestedRole?requestedRole:null),department:val('edDepartment'),branch:val('edBranch'),jobLevel:val('edJobLevel'),jobPosition:val('edJobPosition'),jobCode:val('edJobCode'),grade:val('edGrade'),className:val('edClass'),employmentStatus:val('edEmploymentStatus'),approvalLineId:val('edManager'),joinDate:val('edJoinDate'),transferDate:val('edTransferDate'),contractStartDate:val('edContractStart'),contractEndDate:val('edContractEnd'),ktpNumber:val('edKtp'),placeOfBirth:val('edBirthPlace'),birthDate:val('edBirthDate'),phone:val('edPhone'),email:val('edEmail'),education:val('edEducation'),gender:val('edGender'),religion:val('edReligion'),maritalStatus:val('edMaritalStatus'),address:val('edAddress'),npwp:val('edNpwp'),bpjsKesehatan:val('edBpjsHealth'),bpjsKetenagakerjaan:val('edBpjsWork'),bankName:val('edBankName'),bankAccount:val('edBankAccount')};
     if(!data.nik || !data.nama){rkToast('Lengkapi ID dan nama karyawan.');return;}
     var saveBtn=shade.querySelector('[data-emp-edit-save]'), msg=document.getElementById('rkEmpEditMsg');
     if(saveBtn){saveBtn.disabled=true;saveBtn.textContent=mode === 'add' ? 'Membuat data...' : 'Menyimpan...';}
@@ -21753,10 +22559,15 @@ function downloadAppHtml() {
     if (mode === 'add') {
       var requestedCreateRole = String(val('edRole') || 'KARYAWAN').toUpperCase();
       var createData={nik:data.nik,nama:data.nama,branch:data.branch,organisasi:data.department,level:data.jobLevel,posisi:data.jobPosition,grade:data.grade,class:data.className,statusKerja:data.employmentStatus,atasanId:data.approvalLineId,joinDate:data.joinDate,role:(requestedCreateRole === 'APPROVER' ? 'KARYAWAN' : requestedCreateRole),pin:null};
-      if(!createData.branch || !createData.organisasi || !createData.posisi){if(msg)msg.textContent='Department, Branch, and Jabatan are required.';if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='Buat Karyawan';}return;}
+      if(!createData.branch || !createData.organisasi || !createData.posisi){if(msg)msg.textContent='Departemen, Cabang, dan Jabatan wajib diisi.';if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='Buat Karyawan';}return;}
       api('hrAddKaryawan',[createData],30000).then(function(created){
-        if(created && (created.ok===false || created.success===false)) throw new Error(created.message || 'Employee could not be created.');
-        return api('hrUpdateEmployeeProfile',[data],30000).then(function(extra){
+        if(created && (created.ok===false || created.success===false)) throw new Error(created.message || 'Karyawan gagal dibuat.');
+        return api('hrSaveEmployeeProfile',[data],30000).catch(function(errSave){
+          if (/PGRST202|Could not find|does not exist/i.test(String(errSave && errSave.message || errSave || ''))) {
+            return api('hrUpdateEmployeeProfile',[data],30000);
+          }
+          throw errSave;
+        }).then(function(extra){
           if(extra && (extra.ok===false || extra.success===false)) throw new Error(extra.message || 'Data profil tambahan tidak berhasil disimpan.');
           return {created:created,extended:true};
         }).catch(function(extraError){ return {created:created,extended:false,extendedError:extraError}; });
@@ -21766,8 +22577,6 @@ function downloadAppHtml() {
         if(saveBtn){saveBtn.textContent='Berhasil dibuat';saveBtn.disabled=true;}
         var closeBtn=shade.querySelector('[data-emp-edit-close]'); if(closeBtn) closeBtn.textContent='Selesai';
         syncEmpDirectory(true).catch(function(){});
-        // Jika tidak ada PIN sementara yang wajib dicatat, tutup otomatis: tanda sukses
-        // tidak lagi meninggalkan popup menggantung (keluhan superadmin).
         if (!(result.created && result.created.pin)) {
           setTimeout(function(){
             if (shade.classList.contains('on')) { empCloseModal('rkEmpEditShade'); rkToast('Karyawan berhasil ditambahkan.'); }
@@ -21779,12 +22588,29 @@ function downloadAppHtml() {
       });
       return;
     }
-    api('hrUpdateEmployeeProfile',[data],30000).then(function(r){
+    var runEditSave = function () {
+      return api('hrSaveEmployeeProfile', [data], 30000).catch(function (err) {
+        if (!/PGRST202|Could not find|does not exist/i.test(String(err && err.message || err || ''))) throw err;
+        return api('hrUpdateKaryawan', [{ nik: data.nik, nama: data.nama, branch: data.branch, organisasi: data.department, level: data.jobLevel, posisi: data.jobPosition, grade: data.grade, class: data.className, statusKerja: data.employmentStatus, atasanId: data.approvalLineId, joinDate: data.joinDate }], 30000).then(function (r1) {
+          if (r1 && (r1.ok === false || r1.success === false)) throw new Error(r1.message || 'Profil inti gagal disimpan.');
+          return api('hrUpdateEmployeeProfile', [data], 30000);
+        });
+      });
+    };
+    runEditSave().then(function(r){
       if(r && (r.ok===false || r.success===false)) throw new Error(r.message || 'Profil karyawan tidak berhasil disimpan.');
-      empCloseModal('rkEmpEditShade'); rkToast((r&&r.message)||'Profil karyawan berhasil diperbarui.');
-      return syncEmpDirectory(true);
+      delete empUI.detailExtraByNik[data.nik];
+      delete empUI.detailExtraLoadedByNik[data.nik];
+      empCloseModal('rkEmpEditShade');
+      rkToast((r&&r.message)||'Profil karyawan berhasil diperbarui.');
+      return syncEmpDirectory(true).then(function () {
+        var profShade = document.getElementById('rkEmpProfileShade');
+        if (profShade && profShade.classList.contains('on') && empUI.selected && empUI.selected.nik === data.nik) {
+          empOpenDetails(data.nik);
+        }
+      });
     }).catch(function(e){
-      if(msg) msg.textContent=(e&&e.message)||'Profil karyawan gagal disimpan. Hubungi administrator.';
+      if(msg) msg.textContent=(e&&e.message)||'Profil karyawan gagal disimpan. Periksa kembali isian dan coba lagi.';
       if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='Simpan Perubahan';}
     });
   }
@@ -22160,14 +22986,37 @@ function downloadAppHtml() {
         '</div>' +
         '<div class="rk-card">' +
           '<div class="rk-table-wrap"><table class="rk-table rk-sales-table"><thead><tr>' +
-            '<th>Nomor</th><th>Tanggal</th><th>Nama Sales</th><th>Start dari</th><th>Tiba di</th><th>Mode Transport</th><th>Remarks</th><th>Note</th><th>Firma</th><th>PIC Client</th><th>No. Telepon</th>' +
-          '</tr></thead><tbody id="rkSalesBody"><tr><td colspan="11"><div class="rk-loading">Memuat data checkpoint sales…</div></td></tr></tbody></table></div>' +
+            '<th>Nomor</th><th>Tanggal</th><th>Nama Sales</th><th>Start dari</th><th>Tiba di</th><th>Mode Transport</th><th>Remarks</th><th>Note</th><th>Firma</th><th>PIC Client</th><th>No. Telepon</th><th>Status</th>' +
+          '</tr></thead><tbody id="rkSalesBody"><tr><td colspan="12"><div class="rk-loading">Memuat data checkpoint sales…</div></td></tr></tbody></table></div>' +
         '</div>';
       document.getElementById('rkSalesFetch').addEventListener('click', fetchSalesCheckpoints);
       document.getElementById('rkSalesReload').addEventListener('click', fetchSalesCheckpoints);
       document.getElementById('rkSalesXlsx').addEventListener('click', exportSalesCheckpointsXlsx);
       document.getElementById('rkSalesSearch').addEventListener('input', function () { salesUI.q = this.value || ''; paintSalesCheckpoints(); });
       document.getElementById('rkSalesBody').addEventListener('click', function (ev) {
+        var cancelBtn = ev.target.closest ? ev.target.closest('[data-sales-cancel-idx]') : null;
+        if (cancelBtn) {
+          var crow = salesUI.filtered[Number(cancelBtn.getAttribute('data-sales-cancel-idx'))];
+          if (crow && typeof window.cancelCheckpointRequest === 'function') {
+            window.cancelCheckpointRequest(crow.id, true).then(function () { fetchSalesCheckpoints(); });
+          }
+          return;
+        }
+        var reqCancelToggle = ev.target.closest ? ev.target.closest('[data-sales-req-cancel-idx]') : null;
+        if (reqCancelToggle) {
+          var cid = reqCancelToggle.getAttribute('data-sales-req-cancel-id');
+          var box = cid ? document.getElementById('rkCpCancelBox_' + cid) : null;
+          if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+          return;
+        }
+        var submitReqCancel = ev.target.closest ? ev.target.closest('[data-sales-submit-cancel-id]') : null;
+        if (submitReqCancel) {
+          var sid = submitReqCancel.getAttribute('data-sales-submit-cancel-id');
+          if (sid && typeof window.submitCheckpointCancellationRequest === 'function') {
+            window.submitCheckpointCancellationRequest(sid, null, true).then(function () { fetchSalesCheckpoints(); });
+          }
+          return;
+        }
         var btn = ev.target.closest ? ev.target.closest('[data-sales-coord-idx]') : null;
         if (!btn) return;
         var row = salesUI.filtered[Number(btn.getAttribute('data-sales-coord-idx'))];
@@ -22183,7 +23032,7 @@ function downloadAppHtml() {
     if (!from || !to) { rkToast('Pilih tanggal awal dan tanggal akhir.'); return; }
     if (from > to) { rkToast('Tanggal awal tidak boleh melebihi tanggal akhir.'); return; }
     salesUI.from = from; salesUI.to = to; salesUI.loaded = false;
-    body.innerHTML = '<tr><td colspan="11"><div class="rk-loading">Memuat data checkpoint sales…</div></td></tr>';
+    body.innerHTML = '<tr><td colspan="12"><div class="rk-loading">Memuat data checkpoint sales…</div></td></tr>';
     rpcOptional('rh_get_sales_checkpoints', { p_start_date: from, p_end_date: to, p_employee_id: null }).then(function (r) {
       var remote = (r && Array.isArray(r.records)) ? r.records : (Array.isArray(r) ? r : []);
       var combined = rhMergeCheckpointsWithLocal(remote, from, to);
@@ -22206,7 +23055,7 @@ function downloadAppHtml() {
       salesUI.loaded = true;
       paintSalesCheckpoints();
     }).catch(function (e) {
-      body.innerHTML = '<tr><td colspan="11"><div class="rk-empty">Gagal memuat checkpoint sales: ' + escH(e && e.message || e) + '</div></td></tr>';
+      body.innerHTML = '<tr><td colspan="12"><div class="rk-empty">Gagal memuat checkpoint sales: ' + escH(e && e.message || e) + '</div></td></tr>';
     });
   }
   function paintSalesCheckpoints() {
@@ -22215,7 +23064,8 @@ function downloadAppHtml() {
     var q = String(salesUI.q || '').trim().toLowerCase();
     var rows = (salesUI.rows || []).filter(function (x) {
       if (q) {
-        var hay = [x.nomor, x.tanggalDisplay, x.employeeName, x.employeeId, x.startFrom, x.arrivedCoord, x.transportMode, x.remarks, x.note, x.companyFirm, x.picClient, x.phone].join(' ').toLowerCase();
+        var stText = typeof window.rhCheckpointStatusPresentation === 'function' ? window.rhCheckpointStatusPresentation(x).text : '';
+        var hay = [x.nomor, x.tanggalDisplay, x.employeeName, x.employeeId, x.startFrom, x.arrivedCoord, x.transportMode, x.remarks, x.note, x.companyFirm, x.picClient, x.phone, stText].join(' ').toLowerCase();
         if (hay.indexOf(q) < 0) return false;
       }
       return true;
@@ -22223,14 +23073,27 @@ function downloadAppHtml() {
     salesUI.filtered = rows;
     if (cnt) cnt.textContent = rows.length + ' data';
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="11"><div class="rk-empty">Belum ada data checkpoint sales pada rentang tanggal dan filter ini.</div></td></tr>';
+      body.innerHTML = '<tr><td colspan="12"><div class="rk-empty">Belum ada data checkpoint sales pada rentang tanggal dan filter ini.</div></td></tr>';
       return;
     }
+    var myNik = String(window.S && S.user && S.user.nik || '').trim().toUpperCase();
     body.innerHTML = rows.map(function (x, idx) {
       var hasCoords = x.latitude !== null && x.longitude !== null;
       var coordHtml = hasCoords
         ? '<button type="button" class="rk-sales-coord-btn" data-sales-coord-idx="' + idx + '" title="Lihat koordinat di peta">' + escH(x.arrivedCoord) + '</button>'
         : escH(x.arrivedCoord || '—');
+      var stPres = typeof window.rhCheckpointStatusPresentation === 'function' ? window.rhCheckpointStatusPresentation(x) : { tone: 'ok', text: 'Disetujui' };
+      var canDirect = typeof window.rhCanDirectCancelCheckpoint === 'function' && window.rhCanDirectCancelCheckpoint(x, myNik);
+      var canReq = typeof window.rhCanRequestCancelCheckpoint === 'function' && window.rhCanRequestCancelCheckpoint(x, myNik);
+      var cid = escH(String(x.id || ''));
+      var ownerCtrl = '';
+      if (canDirect) {
+        ownerCtrl = '<div style="margin-top:4px"><button type="button" class="rk-mini danger" data-sales-cancel-idx="' + idx + '">Batalkan</button></div>';
+      } else if (canReq) {
+        ownerCtrl = '<div style="margin-top:4px"><button type="button" class="rk-mini ghost" data-sales-req-cancel-idx="' + idx + '" data-sales-req-cancel-id="' + cid + '">Ajukan Batal</button>' +
+          '<div id="rkCpCancelBox_' + cid + '" style="display:none;margin-top:4px"><input id="rkCpCancelReason_' + cid + '" class="rk-in" type="text" placeholder="Alasan batal" style="min-width:140px;font-size:11px;padding:4px 6px">' +
+          '<button type="button" class="rk-mini primary" style="margin-top:4px" data-sales-submit-cancel-id="' + cid + '">Kirim</button></div></div>';
+      }
       return '<tr>' +
         '<td><b>' + escH(x.nomor) + '</b></td>' +
         '<td>' + escH(x.tanggalDisplay) + '</td>' +
@@ -22243,6 +23106,7 @@ function downloadAppHtml() {
         '<td>' + escH(x.companyFirm || '—') + '</td>' +
         '<td>' + escH(x.picClient || '—') + '</td>' +
         '<td>' + escH(x.phone || '—') + '</td>' +
+        '<td><span class="rk-pill ' + escH(stPres.tone) + '">' + escH(stPres.text) + '</span>' + ownerCtrl + '</td>' +
       '</tr>';
     }).join('');
   }
@@ -22261,11 +23125,12 @@ function downloadAppHtml() {
   function exportSalesCheckpointsXlsx() {
     var list = salesUI.filtered || [];
     if (!list.length) { rkToast('Tidak ada data checkpoint sales untuk diekspor.'); return; }
-    var aoa = [['Nomor', 'Tanggal', 'Nama Sales', 'Start dari', 'Tiba di', 'Mode Transport', 'Remarks', 'Note', 'Firma', 'PIC Client', 'No. Telepon']];
+    var aoa = [['Nomor', 'Tanggal', 'Nama Sales', 'Start dari', 'Tiba di', 'Mode Transport', 'Remarks', 'Note', 'Firma', 'PIC Client', 'No. Telepon', 'Status']];
     list.forEach(function (x) {
-      aoa.push([x.nomor, x.tanggalDisplay, x.employeeName, x.startFrom, x.arrivedCoord, x.transportMode, x.remarks, x.note, x.companyFirm, x.picClient, x.phone]);
+      var stText = typeof window.rhCheckpointStatusPresentation === 'function' ? window.rhCheckpointStatusPresentation(x).text : 'Disetujui';
+      aoa.push([x.nomor, x.tanggalDisplay, x.employeeName, x.startFrom, x.arrivedCoord, x.transportMode, x.remarks, x.note, x.companyFirm, x.picClient, x.phone, stText]);
     });
-    downloadXlsx('Checkpoint_Sales_' + (salesUI.from || '') + '_sampai_' + (salesUI.to || '') + '.xlsx', 'Checkpoint Sales', aoa, [10, 20, 22, 22, 24, 16, 28, 30, 26, 20, 18]);
+    downloadXlsx('Checkpoint_Sales_' + (salesUI.from || '') + '_sampai_' + (salesUI.to || '') + '.xlsx', 'Checkpoint Sales', aoa, [10, 20, 22, 22, 24, 16, 28, 30, 26, 20, 18, 22]);
   }
 
   function attMonSummaryCard(key,label,value,tone) {
@@ -22632,7 +23497,7 @@ function downloadAppHtml() {
         box.innerHTML = '<h3>Ringkasan Hari Ini</h3><div class="rk-card-sub">' + escH(r.tanggal || '') + '</div>' +
           donut([{ l: 'Hadir / Lengkap', v: hadir, c: '#007850' }, { l: 'Belum Lengkap', v: Math.max(total - hadir, 0), c: '#B77932' }], 140, 24, total, 'employees');
       } else {
-        box.innerHTML = '<h3>Ringkasan Hari Ini</h3><div class="rk-note">Ringkasan presensi hari ini belum tersedia. Hubungi administrator.</div>';
+        box.innerHTML = '<h3>Ringkasan Hari Ini</h3><div class="rk-note">Ringkasan presensi hari ini belum tersedia.</div>';
       }
     });
     rpcOptional('hr_attendance_week', { p_end: null }).then(function (r) {
@@ -22642,7 +23507,7 @@ function downloadAppHtml() {
         var d = r.days || r.list || [];
         box.innerHTML = bars(d.map(function (x) { return { l: x.label || x.tanggal || '-', v: x.hadir != null ? x.hadir : (x.v || 0) }; }));
       } else {
-        box.innerHTML = '<div class="rk-note">Fitur belum tersedia. Hubungi administrator.</div>';
+        box.innerHTML = '<div class="rk-note">Ringkasan mingguan belum tersedia.</div>';
       }
     });
   }
@@ -22771,11 +23636,12 @@ function renderMyApprovalsPage(){
     }
     return window.loadApprovalQueueCanonical().then(function(result){
       var queue=result&&result.data||{},errors=result&&result.errors||{};
-      var abs=Array.isArray(queue.absensi)?queue.absensi:[],cut=Array.isArray(queue.cuti)?queue.cuti:[],reim=Array.isArray(queue.reimbursement)?queue.reimbursement:[];
+      var abs=Array.isArray(queue.absensi)?queue.absensi:[],cut=Array.isArray(queue.cuti)?queue.cuti:[],reim=Array.isArray(queue.reimbursement)?queue.reimbursement:[],cps=Array.isArray(queue.checkpoints)?queue.checkpoints:[];
       abs.forEach(function(x){if(desktopCanActApprovalRow('absen',x))myApprovalUI.rows.push({kind:'absen',id:x.id||x.absensiId||x.requestId,row:x});});
       cut.forEach(function(x){if(desktopCanActApprovalRow('cuti',x))myApprovalUI.rows.push({kind:'cuti',id:x.id||x.cutiId||x.requestId,row:x});});
       reim.forEach(function(x){var id=reimbursementRequestId(x);if(id&&reimbursementCanActApprovalRow(x,S.user))myApprovalUI.rows.push({kind:'reimbursement',id:id,row:x});});
-      aprCache.absensi=abs.slice();aprCache.cuti=cut.slice();aprCache.at=Date.now();
+      cps.forEach(function(x){if(x&&x.id&&desktopCanActApprovalRow('checkpoint',x))myApprovalUI.rows.push({kind:'checkpoint',id:x.id,row:x});});
+      aprCache.absensi=abs.slice();aprCache.cuti=cut.slice();aprCache.checkpoints=cps.slice();aprCache.at=Date.now();
       paintMyApprovalsPage();
       var actions=document.getElementById('rkMyApprovalActions'),messages=[];
       if(errors.core)messages.push('Presensi/Time Off: '+errors.core);
@@ -22847,6 +23713,12 @@ function renderMyApprovalsPage(){
           } else {
             var ar;try{ar=await reimbursementRpc('process_reimbursement_approval',{p_id:id,p_action:'APPROVE',p_alasan:''},45000);if(!ar||ar.ok===false)throw new Error((ar&&ar.message)||'Backend belum mengonfirmasi keputusan.');}catch(actionError){var confirmed=false;try{confirmed=await reimbursementDecisionConfirmed(id,'APPROVE');}catch(verifyError){}if(!confirmed)throw actionError;}
           }
+        }
+        else if(kind==='checkpoint'){
+          if(!desktopCanActApprovalRow('checkpoint',item.row))throw new Error('Tahap approval berubah atau bukan tugas Anda.');
+          var cpCancelPending=typeof window.rhNormalizeCancelState==='function'&&window.rhNormalizeCancelState(item.row).isCancelPending;
+          var cpr=await api(cpCancelPending?'processCheckpointCancellation':'processCheckpointApproval',[id,'APPROVE',''],25000);
+          if(!cpr||cpr.ok===false)throw new Error((cpr&&cpr.message)||'Persetujuan checkpoint gagal diproses.');
         }
         success.push({id:id,kind:kind});
       }catch(e){var formattedErr=(kind==='absen'&&window.rhFormatAttendanceApprovalError)?window.rhFormatAttendanceApprovalError(e):(e&&e.message||String(e));failed.push({id:id,kind:kind,message:formattedErr});}
@@ -22963,8 +23835,10 @@ function renderMyApprovalsPage(){
     var reimCategory = String(x.category||'').toUpperCase()==='ENTERTAIN'?'Entertain':'Transport';
     var sub1 = kind === 'absen'
       ? [x.tanggal, x.tipe, x.jam].filter(Boolean).join(' • ')
-      : (kind==='reimbursement' ? [x.request_date,reimCategory,incentiveMoney(x.amount||0)].filter(Boolean).join(' · ') : [(x.tanggalMulai || x.mulai), 'sampai', (x.tanggalSelesai || x.selesai), x.kode ? '(' + x.kode + ')' : ''].filter(Boolean).join(' '));
-    var rowStatus = String(kind === 'absen' ? (x.statusApproval || x.status_approval || '') : (kind==='reimbursement' ? (x.status||'PENDING') : ((x.statusAtasan || x.status_atasan || 'PENDING') + '/' + (x.statusHR || x.status_hr || 'PENDING')))).toUpperCase();
+      : (kind === 'checkpoint'
+          ? [x.tanggalDisplay, x.transportMode, (x.startFrom || '-') + ' → ' + (x.companyFirm || x.arrivedCoord || '-')].filter(Boolean).join(' · ')
+          : (kind==='reimbursement' ? [x.request_date,reimCategory,incentiveMoney(x.amount||0)].filter(Boolean).join(' · ') : [(x.tanggalMulai || x.mulai), 'sampai', (x.tanggalSelesai || x.selesai), x.kode ? '(' + x.kode + ')' : ''].filter(Boolean).join(' ')));
+    var rowStatus = String(kind === 'absen' ? (x.statusApproval || x.status_approval || '') : (kind==='reimbursement' || kind==='checkpoint' ? (x.status||'PENDING') : ((x.statusAtasan || x.status_atasan || 'PENDING') + '/' + (x.statusHR || x.status_hr || 'PENDING')))).toUpperCase();
     var isRejected = /DITOLAK|REJECTED/.test(rowStatus);
     var alasan = isRejected ? (kind === 'absen' ? (x.alasanApprovalHR || x.alasanApprovalAtasan || x.alasanApproval || '') : (x.alasanAtasan || x.alasanHR || '')) : '';
     var _av = x.faceVer || (DATA.faceVer || {})[nik] || 0;
@@ -22977,7 +23851,9 @@ function renderMyApprovalsPage(){
           ? (cancelStateItem.isCancelPendingHr ? 'Pembatalan · Menunggu persetujuan Superadmin' : 'Pembatalan · Menunggu persetujuan atasan langsung')
           : (kind==='reimbursement'
               ? (String(x.pending_stage||'ATASAN').toUpperCase()==='HR'?'Menunggu persetujuan Superadmin':'Menunggu persetujuan atasan langsung')
-              : (/^PENDING\//.test(rowStatus) ? 'Menunggu persetujuan atasan langsung' : (/^(DISETUJUI|APPROVED)\/PENDING$/.test(rowStatus) ? 'Menunggu persetujuan Superadmin' : rowStatus))));
+              : (kind==='checkpoint'
+                  ? (rowStatus === 'PENDING_HR' ? 'Menunggu persetujuan Superadmin' : 'Menunggu persetujuan atasan langsung')
+                  : (/^PENDING\//.test(rowStatus) ? 'Menunggu persetujuan atasan langsung' : (/^(DISETUJUI|APPROVED)\/PENDING$/.test(rowStatus) ? 'Menunggu persetujuan Superadmin' : rowStatus)))));
     var actionButtons = kind === 'absen'
       ? '<button class="rk-mini primary" onclick="RHDeskApi.attendanceDetail(\'' + escH(id) + '\')">Buka pengajuan</button>'
       : (canAct
@@ -23236,19 +24112,82 @@ function renderMyApprovalsPage(){
     });
   }
 
+  function openDesktopCheckpointDetail(id) {
+    var currentCp = DATA.appr && Array.isArray(DATA.appr.checkpoints) ? DATA.appr.checkpoints : [];
+    var row = currentCp.concat(aprCache.checkpoints || []).find(function (r) { return String(r.id || '') === String(id); });
+    if (!row) { rkToast('Pengajuan checkpoint tidak ditemukan pada antrean terbaru.'); return; }
+    var shade = document.getElementById('rkCpApprovalShade');
+    if (!shade) {
+      shade = document.createElement('div');
+      shade.id = 'rkCpApprovalShade';
+      shade.className = 'rk-att-approval-shade';
+      shade.innerHTML = '<section class="rk-att-approval-panel" role="dialog" aria-modal="true"><header class="rk-att-approval-head"><h2>Persetujuan Checkpoint Sales</h2><button type="button" data-cp-appr-close aria-label="Tutup">×</button></header><div id="rkCpApprovalContent"></div></section>';
+      document.body.appendChild(shade);
+      shade.addEventListener('pointerdown', function (ev) { shade.dataset.downOnBackdrop = (ev.target === shade) ? '1' : '0'; });
+      shade.addEventListener('click', function (ev) {
+        if ((ev.target === shade && shade.dataset.downOnBackdrop === '1') || (ev.target.closest && ev.target.closest('[data-cp-appr-close]'))) {
+          shade.dataset.downOnBackdrop = '0';
+          shade.classList.remove('on');
+          return;
+        }
+        shade.dataset.downOnBackdrop = '0';
+        var actBtn = ev.target.closest && ev.target.closest('[data-cp-detail-act]');
+        if (!actBtn) return;
+        var action = actBtn.getAttribute('data-cp-detail-act');
+        var noteEl = document.getElementById('rkCpApprNote');
+        var note = String(noteEl && noteEl.value || '').trim();
+        if (action === 'REJECT' && !note) { rkToast('Catatan penolakan wajib diisi.'); if (noteEl) noteEl.focus(); return; }
+        var isCancel = shade.dataset.isCancel === '1';
+        actBtn.disabled = true;
+        api(isCancel ? 'processCheckpointCancellation' : 'processCheckpointApproval', [shade.dataset.cpId, action, note], 25000).then(function (r) {
+          if (r && r.ok === false) throw new Error(r.message || 'Gagal memproses keputusan.');
+          shade.classList.remove('on');
+          rkToast((r && r.message) || 'Keputusan checkpoint tersimpan.');
+          aprCache.at = 0; RH_NOTIF_STATE.mobileAt = 0; RH_NOTIF_STATE.desktopAt = 0;
+          try { if (typeof rhReadInvalidateByFn === 'function') rhReadInvalidateByFn(/^(rh_get_.*checkpoints|rh_get_pending_checkpoint_approvals|hr_get_dashboard_panels)$/i); } catch (e) {}
+          renderMyApprovalsPage();
+          if (typeof refreshBadge === 'function') refreshBadge().catch(function () {});
+        }).catch(function (err) {
+          actBtn.disabled = false;
+          rkToast((err && err.message) || 'Gagal memproses checkpoint.');
+        });
+      });
+    }
+    var stPres = typeof window.rhCheckpointStatusPresentation === 'function' ? window.rhCheckpointStatusPresentation(row) : { tone: 'warn', text: 'Menunggu' };
+    var cs = typeof window.rhNormalizeCancelState === 'function' ? window.rhNormalizeCancelState(row) : { isCancelPending: false };
+    var canAct = desktopCanActApprovalRow('checkpoint', row);
+    shade.dataset.cpId = String(row.id || '');
+    shade.dataset.isCancel = cs.isCancelPending ? '1' : '0';
+    var box = document.getElementById('rkCpApprovalContent');
+    if (box) {
+      box.innerHTML = '<div style="padding:18px;display:grid;gap:12px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><div><b>' + escH(row.employeeName || row.employeeId) + '</b><div style="color:#5E6E63;font-size:12px">' + escH(row.employeeId) + ' · ' + escH(row.tanggalDisplay) + '</div></div><span class="rk-pill ' + escH(stPres.tone) + '">' + escH(stPres.text) + '</span></div>' +
+        '<div class="rk-att-fields">' +
+          '<div><small>RUTE</small><span>' + escH(row.startFrom || '-') + ' → ' + escH(row.arrivedCoord || '-') + '</span></div>' +
+          '<div><small>TRANSPORT</small><span>' + escH(row.transportMode || '—') + '</span></div>' +
+          '<div><small>REMARKS</small><span>' + escH(row.remarks || '—') + '</span></div>' +
+          '<div><small>FIRMA / PIC</small><span>' + escH([row.companyFirm, row.picClient, row.phone].filter(Boolean).join(' · ') || '—') + '</span></div>' +
+          (row.cancelReason ? '<div class="rk-att-reason"><small>ALASAN PEMBATALAN</small><span>' + escH(row.cancelReason) + '</span></div>' : '') +
+        '</div>' +
+        (canAct ? '<div class="rk-att-note-wrap"><label for="rkCpApprNote">Catatan (wajib bila tolak)</label><textarea id="rkCpApprNote" rows="2" placeholder="Catatan keputusan"></textarea></div><div class="rk-att-actions"><button type="button" class="approve" data-cp-detail-act="APPROVE">Setujui</button><button type="button" class="reject" data-cp-detail-act="REJECT">Tolak</button></div>' : '') +
+      '</div>';
+    }
+    shade.classList.add('on');
+  }
+
   function aprAct(kind, id, action) {
     if (window.isAdminApprovalBlocked && window.isAdminApprovalBlocked()) { rkToast('Akses persetujuan tidak diizinkan untuk peran Anda.'); return; }
     if (action !== 'APPROVE' && action !== 'REJECT') { rkToast('Tindakan persetujuan tidak valid.'); return; }
-    // Open the request sheet first. Approval and rejection happen there; Reject requires an inline note,
-    // never a native browser prompt or an extra confirmation dialog.
     window.loadApprovalQueueCanonical().then(function (result) {
       var queue = result && result.data || {};
-      aprCache.absensi = queue.absensi || []; aprCache.cuti = queue.cuti || []; aprCache.at = Date.now();
-      var rows = kind === 'cuti' ? aprCache.cuti : aprCache.absensi;
+      aprCache.absensi = queue.absensi || []; aprCache.cuti = queue.cuti || []; aprCache.checkpoints = queue.checkpoints || []; aprCache.at = Date.now();
+      var rows = kind === 'cuti' ? aprCache.cuti : (kind === 'checkpoint' ? aprCache.checkpoints : aprCache.absensi);
       var target = rows.find(function (row) { return String(row.id || row.cutiId || row.absensiId || row.requestId || '') === String(id); });
       if (!target || !desktopCanActApprovalRow(kind, target)) throw new Error('Tahap persetujuan sudah berubah atau Anda bukan approver yang ditugaskan.');
-      if (kind === 'cuti') openTimeOffDetailFromNotification(id, target); else openDesktopAttendanceDetail(id);
-    }).catch(function (e) { rkToast('Terjadi kendala saat memuat data. Coba lagi.'); });
+      if (kind === 'cuti') openTimeOffDetailFromNotification(id, target);
+      else if (kind === 'checkpoint') openDesktopCheckpointDetail(id);
+      else openDesktopAttendanceDetail(id);
+    }).catch(function (e) { rkToast((e && e.message) || 'Gagal memuat detail persetujuan.'); });
   }
 
   /* ---------------- LOKASI KANTOR ---------------- */
@@ -23330,7 +24269,7 @@ function renderMyApprovalsPage(){
         maxAccuracy: parseInt(document.getElementById('rklAcc').value,10), status: document.getElementById('rklStatus').value };
       if (!d.branch || !isFinite(d.latitude) || Math.abs(d.latitude)>90 || !isFinite(d.longitude) || Math.abs(d.longitude)>180 || !isFinite(d.radius) || d.radius<1) { rkToast('Isi nama cabang, koordinat lintang (-90 sampai 90), bujur (-180 sampai 180), dan radius yang valid.'); return; }
       api('saveLokasiKantor', [d], 25000).then(function (r) { rkToast((r && r.message) || 'Lokasi kantor berhasil disimpan.'); closeDeskLocModal(); renderLocPage(); })
-        .catch(function (e) { rkToast('Terjadi kendala saat memuat data. Coba lagi.'); });
+        .catch(function (e) { rkToast((e && e.message) || 'Lokasi kantor gagal disimpan.'); });
     });
     initDeskLocMap(x);
   }
@@ -23555,7 +24494,7 @@ function renderMyApprovalsPage(){
      halaman menampilkan catatan panduan, bukan error.
      ========================================================================== */
   function optNote(fnName) {
-    return '<div class="rk-note">Fitur belum tersedia. Hubungi administrator.</div>';
+    return '<div class="rk-note">Data modul belum tersedia saat ini.</div>';
   }
   function normArr(r) {
     if (!r) return null;
@@ -27146,6 +28085,7 @@ function renderIncentiveFormulaPage(){
     deskNotifApprovalReimbursementRows = Object.create(null);
     aprCache.absensi = Array.isArray(approvals.absensi) ? approvals.absensi.slice() : [];
     aprCache.cuti = Array.isArray(approvals.cuti) ? approvals.cuti.slice() : [];
+    aprCache.checkpoints = Array.isArray(approvals.checkpoints) ? approvals.checkpoints.slice() : [];
     myApprovalUI.rows = (myApprovalUI.rows || []).filter(function (x) { return x.kind !== 'reimbursement'; }).concat(reimApprovalRows.map(function (x) {
       var id = reimbursementRequestId(x);
       if (id) deskNotifApprovalReimbursementRows[id] = x;
@@ -27172,6 +28112,15 @@ function renderIncentiveFormulaPage(){
         icon: '▦', tone: 'amber', title: cs.isCancelPending ? 'Pembatalan Time Off menunggu' : 'Persetujuan Time Off menunggu',
         detail: (x.nama || x.employeeName || x.nik || 'Karyawan') + ' · ' + [x.tanggalMulai || x.tanggal_mulai || x.mulai, x.tanggalSelesai || x.tanggal_selesai || x.selesai, x.kode || x.kode_cuti].filter(Boolean).join(' · '),
         page: 'timeoff-detail', kind: 'cuti', requestId: id, isRead: true
+      });
+    });
+    (approvals.checkpoints || []).forEach(function (x) {
+      if (!x || !x.id || !desktopCanActApprovalRow('checkpoint', x)) return;
+      var cs = typeof window.rhNormalizeCancelState === 'function' ? window.rhNormalizeCancelState(x) : { isCancelPending: false };
+      approvalItems.push({
+        icon: '⌖', tone: 'amber', title: cs.isCancelPending ? 'Pembatalan Checkpoint menunggu' : 'Persetujuan Checkpoint menunggu',
+        detail: (x.employeeName || x.employeeId || 'Sales') + ' · ' + [x.tanggalDisplay, x.companyFirm || x.arrivedCoord].filter(Boolean).join(' · '),
+        page: 'apr', kind: 'checkpoint', requestId: String(x.id), isRead: true
       });
     });
     reimApprovalRows.forEach(function (x) {
@@ -27217,6 +28166,32 @@ function renderIncentiveFormulaPage(){
     var bell = document.getElementById('rkNotifToggle');
     if (bell) { bell.classList.toggle('has-notifications', total > 0); bell.setAttribute('aria-label', total ? ('Notifikasi, ' + total + ' belum dibaca/perlu tindakan') : 'Notifikasi'); }
     if (typeof window.updateBadges === 'function') window.updateBadges();
+    var remBar = document.getElementById('rkNotifReminderBar');
+    if (remBar) {
+      if (S && S.approver) {
+        var perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+        remBar.style.display = 'flex';
+        remBar.innerHTML = '<span>Pengingat 10:00 WIB: <b>' + (perm === 'granted' ? 'Aktif' : (perm === 'denied' ? 'Diblokir browser' : 'Belum diizinkan')) + '</b></span>' +
+          '<div style="display:flex;gap:6px">' +
+          (perm !== 'granted' && perm !== 'unsupported' ? '<button type="button" class="rk-mini primary" id="rkNotifEnableBtn">Aktifkan</button>' : '') +
+          '<button type="button" class="rk-mini ghost" id="rkNotifTest10Btn">Tes Notif</button>' +
+          '</div>';
+        var enBtn = document.getElementById('rkNotifEnableBtn');
+        if (enBtn) enBtn.onclick = function (ev) {
+          ev.stopPropagation();
+          if (typeof Notification !== 'undefined') Notification.requestPermission().then(function () { paintDeskNotifItems(); });
+        };
+        var t10Btn = document.getElementById('rkNotifTest10Btn');
+        if (t10Btn) t10Btn.onclick = function (ev) {
+          ev.stopPropagation();
+          var ok = typeof window.rhCheck10WibApproverNotification === 'function' ? window.rhCheck10WibApproverNotification(true) : false;
+          if (!ok) rkToast('Aktifkan izin notifikasi browser terlebih dahulu.');
+          else rkToast('Notifikasi pengingat approver dikirim.');
+        };
+      } else {
+        remBar.style.display = 'none';
+      }
+    }
     if (!shown.length) {
       list.innerHTML = '<div class="rk-notif-empty">' + (activeDeskNotifTab === 'approvals' ? 'Tidak ada pengajuan yang perlu persetujuan.' : 'Belum ada notifikasi untuk Anda.') + '</div>';
       return;
@@ -27609,10 +28584,11 @@ function renderIncentiveFormulaPage(){
       setDeskNotifPanel(false);
       if (isOutcome && notifId && !isRead && typeof window.markMyNotificationReadUI === 'function') window.markMyNotificationReadUI(notifId, false).catch(function () {});
       if (requestId && (notifKind === 'absen' || notifKind === 'attendance')) {
-        // The queue was loaded when the notification panel rendered. Open immediately; action handler re-fetches and revalidates before saving.
         openDesktopAttendanceDetail(requestId);
       } else if (requestId && (notifKind === 'cuti' || notifKind === 'timeoff')) {
         openTimeOffDetailFromNotification(requestId, deskNotifTimeOffRows[String(requestId)] || null);
+      } else if (requestId && notifKind === 'checkpoint') {
+        openDesktopCheckpointDetail(requestId);
       } else if (requestId && (/reimburs|reim/.test(notifKind))) {
         if(dest==='apr'){
           var approvalRow=deskNotifApprovalReimbursementRows[String(requestId)];
@@ -27727,6 +28703,7 @@ function renderIncentiveFormulaPage(){
       }
     },
     changePin: function () { submitDesktopPinChange(); },
+    go: function (p) { goPage(p); },
     userSetRole: function (nik) { userSetRole(nik); },
     faceGrant: function (nik) { try { faceMgrGrant(nik); } catch (e) { rkToast(e.message); } setTimeout(refreshFace, 1500); },
     faceReset: function (nik) { try { faceMgrReset(nik); } catch (e) { rkToast(e.message); } setTimeout(refreshFace, 1500); },
@@ -27737,9 +28714,252 @@ function renderIncentiveFormulaPage(){
       api('deleteLokasiKantor', [branch], 20000).then(function (r) {
         rkToast((r && r.message) || 'Lokasi kantor berhasil dihapus.');
         renderLocPage();
-      }).catch(function (e) { rkToast('Terjadi kendala saat memuat data. Coba lagi.'); });
+      }).catch(function (e) { rkToast((e && e.message) || 'Lokasi kantor gagal dihapus.'); });
     }
   };
+
+  /* ---------------- MIGRASI & FULL BACKUP DATABASE (SUPERADMIN ONLY) ---------------- */
+  var migUI = { unlocked: false, runningProbe: '', targetUrl: '', targetRef: '', sourcePooler: '', sourceServiceKey: '', sourceS3Key: '', sourceS3Secret: '', pat: '', targetPooler: '', targetServiceKey: '', targetS3Key: '', targetS3Secret: '', sourceProbe: null, targetProbe: null };
+  function migReadLogs() {
+    try { var arr = JSON.parse(localStorage.getItem('rh_migration_logs_v1') || '[]'); return Array.isArray(arr) ? arr : []; }
+    catch (e) { return []; }
+  }
+  function migAppendLog(action, status, detail) {
+    try {
+      var arr = migReadLogs();
+      var jkt = new Date(Date.now() + 7 * 3600000);
+      var waktu = jkt.toISOString().slice(0, 10) + ' ' + String(jkt.getUTCHours()).padStart(2, '0') + ':' + String(jkt.getUTCMinutes()).padStart(2, '0') + ':' + String(jkt.getUTCSeconds()).padStart(2, '0') + ' WIB';
+      arr.unshift({ waktu: waktu, action: action, status: status, detail: String(detail || '') });
+      localStorage.setItem('rh_migration_logs_v1', JSON.stringify(arr.slice(0, 60)));
+    } catch (e) {}
+  }
+  function migDownloadFile(filename, content, mime) {
+    var blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  function renderDbMigrationPage() {
+    var root = document.getElementById('rkp-dbmigration');
+    if (!root) return;
+    if (desktopRole() !== 'SUPERADMIN') {
+      root.innerHTML = '<section class="rk-card"><div class="rk-empty">Halaman Migrasi & Backup DB hanya tersedia untuk Superadmin.</div></section>';
+      return;
+    }
+    var srcUrl = String(window.SUPABASE_URL || 'https://qfnlnaaamgbdfpapalvc.supabase.co');
+    var srcRef = (srcUrl.match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i) || [])[1] || 'qfnlnaaamgbdfpapalvc';
+    var unlockBar = migUI.unlocked
+      ? '<div class="rk-mig-security on"><span>🔓 Mode Lihat &amp; Ubah Secret Aktif</span><button type="button" class="rk-mini ghost" id="rkMigLockBtn">Kunci Kembali Secret</button></div>'
+      : '<div class="rk-mig-security"><span>🔐 Secret terkunci demi keamanan. Klik ikon mata (👁) atau masukkan PIN untuk membuka.</span><button type="button" class="rk-mini primary" id="rkMigUnlockBtn">Buka Secret dengan PIN</button></div>';
+    function secretField(label, key, placeholder) {
+      var val = String(migUI[key] || '');
+      var type = migUI.unlocked ? 'text' : 'password';
+      return '<label class="rk-mig-field"><span>' + escH(label) + '</span><div class="rk-mig-secret-wrap">' +
+        '<input type="' + type + '" class="rk-in" data-mig-key="' + escH(key) + '" value="' + escH(val) + '" placeholder="' + escH(placeholder || '') + '"' + (migUI.unlocked ? '' : ' readonly') + '>' +
+        '<button type="button" class="rk-mig-eye" data-mig-eye="1" title="' + (migUI.unlocked ? 'Kunci secret' : 'Lihat/ubah secret (wajib PIN)') + '" aria-label="Toggle lihat secret">' + (migUI.unlocked ? '🙈' : '👁') + '</button>' +
+      '</div></label>';
+    }
+    var srcProbeTxt = migUI.sourceProbe
+      ? '<div class="rk-mig-probe ' + (migUI.sourceProbe.ok ? 'ok' : 'no') + '">' + escH(migUI.sourceProbe.summary || '') + '</div>'
+      : '';
+    var tgtProbeTxt = migUI.targetProbe
+      ? '<div class="rk-mig-probe ' + (migUI.targetProbe.ok ? 'ok' : 'no') + '">' + escH(migUI.targetProbe.summary || '') + '</div>'
+      : '';
+    var logs = migReadLogs();
+    root.innerHTML =
+      '<div class="rk-card">' +
+        '<div class="rk-mig-tophead">' +
+          '<div><h3>Full Backup &amp; Migrasi Utuh Supabase</h3><div class="rk-card-sub">Seluruh Database, Auth, 4 Bucket Storage, dan 2 Edge Functions dipaketkan penuh tanpa pilihan parsial.</div></div>' +
+          '<span class="rk-pill ok">Full Backup &amp; Full Restore</span>' +
+        '</div>' +
+        unlockBar +
+        '<div class="rk-mig-grid">' +
+          '<section class="rk-mig-card">' +
+            '<div class="rk-mig-card-head"><h4>Database Saat Ini</h4><span class="rk-pill ok">Aktif</span></div>' +
+            '<div class="rk-mig-meta"><div><small>Project Ref</small><b>' + escH(srcRef) + '</b></div><div><small>Endpoint URL</small><b>' + escH(srcUrl) + '</b></div><div><small>Cakupan Utuh</small><b>Postgres + Auth + 4 Storage Buckets + 2 Edge Functions</b></div></div>' +
+            secretField('Session Pooler URI Sumber', 'sourcePooler', 'postgres://postgres.' + srcRef + ':***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
+            secretField('Service Role Key Sumber', 'sourceServiceKey', 'eyJhbGciOi...') +
+            secretField('Storage S3 Access Key Sumber', 'sourceS3Key', 'Access Key ID S3 Supabase') +
+            secretField('Storage S3 Secret Key Sumber', 'sourceS3Secret', 'Secret Access Key S3 Supabase') +
+            secretField('Supabase Personal Access Token (PAT)', 'pat', 'sbp_...') +
+            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeSrc"' + (migUI.runningProbe === 'source' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'source' ? 'Menguji…' : 'Test Ringan Sumber') + '</button></div>' +
+            srcProbeTxt +
+          '</section>' +
+          '<section class="rk-mig-card target">' +
+            '<div class="rk-mig-card-head"><h4>Target Supabase Baru</h4><span class="rk-pill info">Tujuan</span></div>' +
+            '<label class="rk-mig-field"><span>Project Ref Target</span><input type="text" class="rk-in" id="rkMigTargetRef" data-mig-plain="targetRef" value="' + escH(migUI.targetRef) + '" placeholder="contoh: abcd1234efgh5678"></label>' +
+            '<label class="rk-mig-field"><span>URL Supabase Target</span><input type="url" class="rk-in" id="rkMigTargetUrl" data-mig-plain="targetUrl" value="' + escH(migUI.targetUrl) + '" placeholder="https://abcd1234efgh5678.supabase.co"></label>' +
+            secretField('Session Pooler URI Target', 'targetPooler', 'postgres://postgres.target:***@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres') +
+            secretField('Service Role Key Target', 'targetServiceKey', 'eyJhbGciOi...') +
+            secretField('Storage S3 Access Key Target', 'targetS3Key', 'Target S3 Access Key ID') +
+            secretField('Storage S3 Secret Key Target', 'targetS3Secret', 'Target S3 Secret Key') +
+            '<div class="rk-mig-actions"><button type="button" class="rk-btn ghost" id="rkMigProbeTgt"' + (migUI.runningProbe === 'target' ? ' disabled' : '') + '>' + (migUI.runningProbe === 'target' ? 'Menguji…' : 'Test Ringan Target') + '</button></div>' +
+            tgtProbeTxt +
+          '</section>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rk-mig-tools-grid">' +
+        '<section class="rk-card">' +
+          '<h4>Google Drive &amp; Otomatisasi</h4>' +
+          '<div id="rkMigDriveBox" class="rk-mig-drive-box">' +
+            '<p class="rk-card-sub">Backup penuh &amp; delta harian dapat dikirim langsung ke Google Drive Anda.</p>' +
+            '<div class="rk-mig-actions">' +
+              '<button type="button" class="rk-btn" id="rkMigDriveBackupBtn">Kirim Manifest ke Google Drive</button>' +
+              '<button type="button" class="rk-btn ghost" id="rkMigDownloadGsBtn">Unduh Apps Script 00:00 WIB (.gs)</button>' +
+              '<button type="button" class="rk-btn ghost" id="rkMigDownloadIpBtn">Unduh Colab Full Restore (.ipynb)</button>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        '<section class="rk-card">' +
+          '<h4>Ringkasan Alur &amp; Kebutuhan Kredensial</h4>' +
+          '<ul class="rk-mig-explain">' +
+            '<li><b>Apps Script (00:00 WIB):</b> Menarik data baru harian (<i>delta</i>) via REST API ke Google Drive tanpa timeout.</li>' +
+            '<li><b>Google Colab (<code>pg_dump</code> + <code>rclone</code> + CLI):</b> Full backup &amp; full restore utuh seluruh skema, data, fungsi, trigger, Auth, 4 bucket Storage, dan Edge Functions.</li>' +
+            '<li><b>PAT &amp; Session Pooler tetap wajib:</b> Anon/REST Key tidak bisa menyalin DDL, fungsi SQL, trigger, maupun deploy Edge Function; Colab juga butuh IPv4 Session Pooler URI.</li>' +
+          '</ul>' +
+        '</section>' +
+      '</div>' +
+      '<div class="rk-card">' +
+        '<div class="rk-mig-tophead"><h4>Log Backup &amp; Uji Migrasi</h4><button type="button" class="rk-mini ghost" id="rkMigClearLogBtn">Bersihkan Log</button></div>' +
+        (logs.length
+          ? '<div class="rk-table-wrap"><table class="rk-table"><thead><tr><th>Waktu (WIB)</th><th>Aktivitas</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>' +
+            logs.map(function (l) {
+              return '<tr><td>' + escH(l.waktu) + '</td><td><b>' + escH(l.action) + '</b></td><td><span class="rk-pill ' + (l.status === 'OK' ? 'ok' : (l.status === 'GAGAL' ? 'no' : 'info')) + '">' + escH(l.status) + '</span></td><td>' + escH(l.detail) + '</td></tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<div class="rk-empty">Belum ada log migrasi atau backup di browser ini.</div>') +
+      '</div>';
+
+    Array.prototype.forEach.call(root.querySelectorAll('[data-mig-key]'), function (inp) {
+      inp.addEventListener('input', function () { migUI[inp.getAttribute('data-mig-key')] = inp.value; });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-mig-plain]'), function (inp) {
+      inp.addEventListener('input', function () {
+        var k = inp.getAttribute('data-mig-plain');
+        migUI[k] = inp.value;
+        if (k === 'targetUrl' && !migUI.targetRef) {
+          var m = String(inp.value || '').match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
+          if (m) { migUI.targetRef = m[1]; var refEl = document.getElementById('rkMigTargetRef'); if (refEl) refEl.value = m[1]; }
+        }
+      });
+    });
+    async function unlockSecretsWithPin() {
+      if (migUI.unlocked) { migUI.unlocked = false; renderDbMigrationPage(); return; }
+      var shade = document.getElementById('rkMigPinShade');
+      if (!shade) {
+        shade = document.createElement('div');
+        shade.id = 'rkMigPinShade';
+        shade.className = 'rk-emp-modal-shade';
+        shade.innerHTML = '<section class="rk-emp-modal" style="max-width:380px;padding:20px" role="dialog" aria-modal="true"><h3 style="margin-bottom:8px">Verifikasi PIN Superadmin</h3><p style="font-size:13px;color:#5E6E63;margin-bottom:12px">Masukkan PIN akun Anda untuk melihat atau mengubah secret migrasi.</p><input id="rkMigPinInput" type="password" inputmode="numeric" class="rk-in" placeholder="Masukkan PIN…" style="width:100%;margin-bottom:12px"><div id="rkMigPinErr" style="color:#B42318;font-size:12px;margin-bottom:10px"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="rk-btn ghost" id="rkMigPinCancel">Batal</button><button type="button" class="rk-btn" id="rkMigPinConfirm">Verifikasi</button></div></section>';
+        document.body.appendChild(shade);
+      }
+      var pinIn = document.getElementById('rkMigPinInput'), errEl = document.getElementById('rkMigPinErr');
+      if (pinIn) pinIn.value = '';
+      if (errEl) errEl.textContent = '';
+      shade.classList.add('on');
+      if (pinIn) pinIn.focus();
+      document.getElementById('rkMigPinCancel').onclick = function () { shade.classList.remove('on'); };
+      document.getElementById('rkMigPinConfirm').onclick = async function () {
+        var pin = String(pinIn && pinIn.value || '').trim();
+        if (!pin) { if (errEl) errEl.textContent = 'PIN wajib diisi.'; return; }
+        this.disabled = true; this.textContent = 'Memeriksa…';
+        try {
+          var res = await api('verifyPinQuick', [S.user && S.user.nik, pin], 15000);
+          if (!res || res.ok === false) throw new Error((res && res.message) || 'PIN tidak sesuai.');
+          migUI.unlocked = true;
+          shade.classList.remove('on');
+          migAppendLog('Unlock Secret', 'OK', 'Secret migrasi dibuka setelah verifikasi PIN');
+          renderDbMigrationPage();
+        } catch (err) {
+          if (errEl) errEl.textContent = (err && err.message) || 'PIN tidak valid.';
+        } finally {
+          this.disabled = false; this.textContent = 'Verifikasi';
+        }
+      };
+    }
+    var unBtn = document.getElementById('rkMigUnlockBtn'); if (unBtn) unBtn.onclick = unlockSecretsWithPin;
+    var lkBtn = document.getElementById('rkMigLockBtn'); if (lkBtn) lkBtn.onclick = unlockSecretsWithPin;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-mig-eye]'), function (btn) { btn.onclick = unlockSecretsWithPin; });
+
+    async function runProbe(side) {
+      migUI.runningProbe = side;
+      renderDbMigrationPage();
+      try {
+        var payload = side === 'source'
+          ? {
+              side: 'source',
+              source: {
+                url: srcUrl,
+                anonKey: String(window.SUPABASE_ANON_KEY || ''),
+                serviceRoleKey: migUI.sourceServiceKey,
+                poolerUri: migUI.sourcePooler,
+                pat: migUI.pat
+              }
+            }
+          : {
+              side: 'target',
+              target: {
+                url: migUI.targetUrl,
+                serviceRoleKey: migUI.targetServiceKey,
+                poolerUri: migUI.targetPooler,
+                pat: migUI.pat
+              }
+            };
+        var resp = await fetch('/api/migration/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        var json = await resp.json();
+        var sideRes = (side === 'source' ? (json && json.source) : (json && json.target)) || json || {};
+        var normalized = {
+          ok: !!(sideRes && sideRes.ok),
+          summary: (sideRes && sideRes.summary) || (json && json.summary) || (json && json.error) || (sideRes && sideRes.error) || 'Selesai diuji.',
+          raw: sideRes
+        };
+        if (side === 'source') migUI.sourceProbe = normalized;
+        else migUI.targetProbe = normalized;
+        migAppendLog('Test Ringan (' + (side === 'source' ? 'Sumber' : 'Target') + ')', normalized.ok ? 'OK' : 'GAGAL', normalized.summary || '');
+      } catch (err) {
+        var fail = { ok: false, summary: (err && err.message) || 'Gagal menghubungi endpoint probe lokal.' };
+        if (side === 'source') migUI.sourceProbe = fail;
+        else migUI.targetProbe = fail;
+        migAppendLog('Test Ringan (' + side + ')', 'GAGAL', fail.summary);
+      } finally {
+        migUI.runningProbe = '';
+        renderDbMigrationPage();
+      }
+    }
+    var pSrc = document.getElementById('rkMigProbeSrc'); if (pSrc) pSrc.onclick = function () { runProbe('source'); };
+    var pTgt = document.getElementById('rkMigProbeTgt'); if (pTgt) pTgt.onclick = function () { runProbe('target'); };
+    var gsBtn = document.getElementById('rkMigDownloadGsBtn');
+    if (gsBtn) gsBtn.onclick = function () {
+      var code = typeof window.rhBuildAppsScriptBackupCode === 'function' ? window.rhBuildAppsScriptBackupCode({ sourceUrl: srcUrl, targetUrl: migUI.targetUrl }) : '';
+      migDownloadFile('reholz_midnight_delta_backup.gs', code, 'text/plain;charset=utf-8');
+      migAppendLog('Unduh Apps Script 00:00 WIB', 'OK', 'reholz_midnight_delta_backup.gs');
+      rkToast('File Apps Script (.gs) diunduh.');
+      renderDbMigrationPage();
+    };
+    var ipBtn = document.getElementById('rkMigDownloadIpBtn');
+    if (ipBtn) ipBtn.onclick = function () {
+      var nb = typeof window.rhBuildColabMigrationNotebook === 'function' ? window.rhBuildColabMigrationNotebook({ sourceRef: srcRef, sourceUrl: srcUrl, targetRef: migUI.targetRef, targetUrl: migUI.targetUrl }) : '{}';
+      migDownloadFile('ReHolz_Full_Supabase_Migration.ipynb', nb, 'application/x-ipynb+json');
+      migAppendLog('Unduh Colab Full Restore', 'OK', 'ReHolz_Full_Supabase_Migration.ipynb');
+      rkToast('Notebook Colab (.ipynb) diunduh.');
+      renderDbMigrationPage();
+    };
+    var drvBtn = document.getElementById('rkMigDriveBackupBtn');
+    if (drvBtn) drvBtn.onclick = function () {
+      if (typeof window.rhRunGoogleDriveBackupManifest === 'function') {
+        window.rhRunGoogleDriveBackupManifest({ sourceRef: srcRef, sourceUrl: srcUrl, targetRef: migUI.targetRef, targetUrl: migUI.targetUrl });
+      } else {
+        rkToast('Selesaikan izin koneksi Google Drive OAuth yang muncul agar unggah langsung aktif.');
+      }
+    };
+    var clrBtn = document.getElementById('rkMigClearLogBtn');
+    if (clrBtn) clrBtn.onclick = function () { try { localStorage.removeItem('rh_migration_logs_v1'); } catch (e) {} renderDbMigrationPage(); };
+  }
+  window.RHDeskApi.migLog = migAppendLog;
+  window.RHDeskApi.refreshDbMigration = renderDbMigrationPage;
 
   // Hook status aplikasi: polling ringan (aman karena script utama berada dalam IIFE)
   var _lastEvalKey = '';
@@ -29725,9 +30945,6 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 #reimbursementApp .reimbursement-field input[type=file]{box-sizing:border-box;width:100%;min-width:0;min-height:46px;padding:7px;border:1px dashed #B8CCBE;border-radius:8px;background:#F8FBF8;color:#53695A;font-size:11px;}
 #reimbursementApp .reimbursement-field input[type=file]::file-selector-button{margin-right:10px;padding:7px 11px;border:1px solid #D4E4D8;border-radius:6px;background:#EAF4EC;color:#17613E;font-size:11px;font-weight:700;cursor:pointer;}
 #reimbursementApp .reimbursement-field .reimbursement-muted{font-size:10px;color:#7B8A80;line-height:1.4;}
-#reimbursementApp .reimbursement-over-note{display:none;align-items:flex-start;gap:6px;flex-direction:column;margin-top:14px;padding:10px 12px;border:1px solid #F0D19D;border-radius:8px;background:#FFF8EB;color:#8D540D;font-size:11px;line-height:1.45;}
-#reimbursementApp .reimbursement-over-note.is-visible{display:flex!important;}
-#reimbursementApp .reimbursement-over-note b{font-size:11px;}
 #reimbursementApp .reimbursement-form-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px;padding-top:16px;border-top:1px solid #EDF1ED;}
 #reimbursementApp .reimbursement-form-footer>span{max-width:65%;color:#7C8B80;font-size:10px;line-height:1.4;}
 #reimbursementApp #rhReimbursementSubmit{display:inline-flex;align-items:center;justify-content:center;flex:0 0 176px;width:auto;min-height:42px;margin:0;padding:10px 16px;border:1px solid #087A4B;border-radius:8px;background:#087A4B;color:#fff;font-size:12px;font-weight:750;box-shadow:0 2px 5px rgba(8,122,75,.14);}
@@ -30758,6 +31975,30 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-inc-audit-details .rk-inc-audit-body {
   margin-top: 12px;
 }
+.rk-time24-wrap { display: inline-flex; align-items: center; gap: 6px; width: 100%; }
+.rk-time24-wrap select { min-width: 68px; text-align: center; }
+.rk-time24-wrap span { font-weight: 800; color: #365040; }
+.rk-notif-reminder-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid #E4ECE6; background: #F7FAF8; font-size: 11px; color: #3D5948; }
+.rk-mig-tophead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.rk-mig-security { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid #DCE7DE; background: #F7FAF8; font-size: 12px; color: #354D3E; margin-bottom: 16px; flex-wrap: wrap; }
+.rk-mig-security.on { background: #ECF7F0; border-color: #9BC8AA; color: #00553A; }
+.rk-mig-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rk-mig-tools-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.rk-mig-card { border: 1px solid #DCE7DE; border-radius: 12px; padding: 16px; background: #FCFEFC; display: flex; flex-direction: column; gap: 10px; }
+.rk-mig-card.target { background: #FFFFFF; }
+.rk-mig-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rk-mig-meta { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; background: #F3F8F4; font-size: 12px; }
+.rk-mig-meta small { display: block; color: #5E6E63; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.rk-mig-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #3D5948; font-weight: 600; }
+.rk-mig-secret-wrap { display: flex; align-items: center; gap: 6px; }
+.rk-mig-secret-wrap input { flex: 1; }
+.rk-mig-eye { border: 1px solid #D3E1D7; background: #fff; border-radius: 8px; padding: 7px 10px; font-size: 14px; line-height: 1; cursor: pointer; }
+.rk-mig-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.rk-mig-probe { padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+.rk-mig-probe.ok { background: #EAF6EE; color: #00553A; border: 1px solid #A8D5B9; }
+.rk-mig-probe.no { background: #FEF2F2; color: #991B1B; border: 1px solid #FECACA; }
+.rk-mig-explain { margin: 8px 0 0 18px; display: grid; gap: 6px; font-size: 12px; color: #3D5948; line-height: 1.5; }
+@media (max-width: 980px) { .rk-mig-grid, .rk-mig-tools-grid { grid-template-columns: 1fr; } }
 </style>
 
 </body></html>

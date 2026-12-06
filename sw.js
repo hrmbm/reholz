@@ -1,4 +1,4 @@
-/* ReHolz HRIS Service Worker v77.
+/* ReHolz HRIS Service Worker v96.
  * GitHub Pages deployment: publish this file beside index.html as sw.js,
  * and keep the assets/ folder (logo) beside them.
  * The app shell is resolved from the Service Worker scope (./), never a versioned HTML filename.
@@ -6,11 +6,13 @@
  */
 'use strict';
 
-const RH_SW_RELEASE = 'v95-hris-full-sync';
-const RH_EXPECTED_HTML_RELEASE = 'v14.17.0-hris-full-sync';
-const RH_SHELL_CACHE = 'rehholz-app-shell-v95';
+const RH_SW_RELEASE = 'v96-hris-audit-fixes';
+const RH_EXPECTED_HTML_RELEASE = 'v14.18.0-hris-audit-fixes';
+const RH_SHELL_CACHE = 'rehholz-app-shell-v96';
 const RH_ASSET_CACHE = 'reholz-app-assets-v3';
 const RH_CDN_CACHE = 'reholz-cdn-libs-v1';
+const RH_NOTIF_DB_NAME = 'reholz_pwa_notif_v1';
+const RH_NOTIF_STORE = 'state';
 const RH_ASSET_URLS = [
   './manifest.webmanifest',
   './assets/reholz-logo-green.png',
@@ -24,6 +26,112 @@ const RH_ASSET_URLS = [
 const RH_SCOPE_URL = new URL(self.registration.scope);
 // GitHub Pages serves index.html automatically at the scope directory URL.
 const RH_CANONICAL_APP_URL = new URL('./', RH_SCOPE_URL);
+
+function openNotifDb() {
+  return new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open(RH_NOTIF_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(RH_NOTIF_STORE)) {
+          db.createObjectStore(RH_NOTIF_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+async function readNotifState() {
+  try {
+    const db = await openNotifDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(RH_NOTIF_STORE, 'readonly');
+      const store = tx.objectStore(RH_NOTIF_STORE);
+      const req = store.get('approverState');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+async function writeNotifState(nextState) {
+  try {
+    const db = await openNotifDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(RH_NOTIF_STORE, 'readwrite');
+      const store = tx.objectStore(RH_NOTIF_STORE);
+      const req = store.put(nextState, 'approverState');
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
+function getWibClock(nowMs) {
+  const jkt = new Date((Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now()) + 7 * 3600000);
+  return {
+    dateIso: jkt.toISOString().slice(0, 10),
+    hour: jkt.getUTCHours(),
+    minute: jkt.getUTCMinutes()
+  };
+}
+
+async function applySwAppBadge(count) {
+  const n = Math.max(0, Math.floor(Number(count || 0)));
+  try {
+    if (self.registration && typeof self.registration.setAppBadge === 'function') {
+      if (n > 0) await self.registration.setAppBadge(n);
+      else if (typeof self.registration.clearAppBadge === 'function') await self.registration.clearAppBadge();
+    } else if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+      if (n > 0) await self.navigator.setAppBadge(n);
+      else if (typeof self.navigator.clearAppBadge === 'function') await self.navigator.clearAppBadge();
+    }
+  } catch (_) {}
+}
+
+async function maybeShow10WibApproverNotification(forceTest) {
+  const state = await readNotifState();
+  if (!state) return false;
+  const pendingTotal = Math.max(0, Number(state.pendingTotal || 0));
+  await applySwAppBadge(pendingTotal);
+  if (!forceTest) {
+    if (!state.enabled || !state.isApprover || pendingTotal <= 0) return false;
+    const wib = getWibClock(Date.now());
+    if (wib.hour < 10) return false;
+    if (state.lastSentDateWib === wib.dateIso) return false;
+  } else if (pendingTotal <= 0 && !state.isApprover) {
+    // Tetap izinkan test notification bila pengguna menekan Tes Notifikasi
+  }
+
+  if (Notification && Notification.permission !== 'granted') return false;
+  const title = pendingTotal > 0
+    ? `ReHolz HRIS · ${pendingTotal} pengajuan menunggu persetujuan`
+    : 'ReHolz HRIS · Tidak ada pengajuan tertunda';
+  const body = pendingTotal > 0
+    ? (state.summaryText || `${pendingTotal} pengajuan membutuhkan persetujuan Anda hari ini.`)
+    : 'Pengingat harian Approver (10:00 WIB) aktif. Semua antrean sudah bersih.';
+  const wibNow = getWibClock(Date.now());
+  await self.registration.showNotification(title, {
+    body,
+    icon: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
+    badge: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
+    tag: forceTest ? 'reholz-approver-test' : ('reholz-approver-10wib-' + wibNow.dateIso),
+    renotify: !!forceTest,
+    data: { url: new URL('./?open=approvals', RH_SCOPE_URL).href }
+  });
+  if (!forceTest) {
+    await writeNotifState(Object.assign({}, state, { lastSentDateWib: wibNow.dateIso }));
+  }
+  return true;
+}
 
 function isAppNavigation(urlValue) {
   try {
@@ -180,6 +288,20 @@ self.addEventListener('message', event => {
       } catch (_) {}
     })());
   }
+  if (data.type === 'SET_APP_BADGE') {
+    event.waitUntil((async () => {
+      const prev = await readNotifState();
+      const next = Object.assign({}, prev || {}, data.state || {}, {
+        pendingTotal: Math.max(0, Number(data.count != null ? data.count : (data.state && data.state.pendingTotal) || 0)),
+        updatedAt: Date.now()
+      });
+      await writeNotifState(next);
+      await applySwAppBadge(next.pendingTotal);
+    })());
+  }
+  if (data.type === 'APPROVER_REMINDER_CHECK') {
+    event.waitUntil(maybeShow10WibApproverNotification(!!data.forceTest));
+  }
   if (data.type === 'CLIENT_RELEASE') {
     try {
       event.source && event.source.postMessage({
@@ -189,6 +311,32 @@ self.addEventListener('message', event => {
       });
     } catch (_) {}
   }
+});
+
+self.addEventListener('periodicsync', event => {
+  if (event && event.tag === 'reholz-approver-10wib') {
+    event.waitUntil(maybeShow10WibApproverNotification(false));
+  }
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || new URL('./?open=approvals', RH_SCOPE_URL).href;
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if (isAppNavigation(client.url)) {
+        try {
+          if (typeof client.focus === 'function') await client.focus();
+          client.postMessage({ type: 'REHOLZ_OPEN_APPROVALS' });
+          return;
+        } catch (_) {}
+      }
+    }
+    if (self.clients.openWindow) {
+      return self.clients.openWindow(targetUrl);
+    }
+  })());
 });
 
 async function findCachedShell(requestUrl) {
