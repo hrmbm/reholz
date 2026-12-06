@@ -493,6 +493,8 @@ test('16. Global error filter suppresses benign browser/network noise and remove
   assert.equal(w.rhShouldNotifyGlobalError(new Error('Validasi input salah')), true);
   assert.ok(!/Hubungi administrator/i.test(html), 'UI copy must not contain "Hubungi administrator"');
   assert.ok(!html.includes('Terjadi kendala. Muat ulang halaman'), 'Spurious reload toast message must be removed');
+  assert.ok(html.includes('window.rhReadClientErrorLog = rhReadClientErrorLog;'), 'rhReadClientErrorLog must be exported to window for desktop Log page');
+  assert.ok(html.includes('window.rhClearClientErrorLog = rhClearClientErrorLog;'), 'rhClearClientErrorLog must be exported to window for desktop Log page');
 });
 
 test('17. PWA approver 10:00 WIB reminder & Service Worker app badge logic work accurately', () => {

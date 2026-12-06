@@ -1038,4 +1038,40 @@ Hasil pembacaan mendalam seluruh modul di `/index.html`, `/sw.js`, dan `/tests/p
      - Menambahkan `MAX_EXEC_MS = 270000` (**4,5 menit**), paginasi HTTP `Range` (`PAGE_SIZE = 500`), batch sinkronisasi target (`TARGET_BATCH_SIZE = 200`), dan penyimpanan cursor `BACKUP_STATE_JSON` di `PropertiesService`.
      - Bila waktu eksekusi mendekati 4,5 menit, script otomatis menjadwalkan trigger lanjutan 30 detik kemudian (`continueMidnightDeltaBackup`), melanjutkan dari halaman terakhir, lalu membersihkan trigger sementara & menulis `_manifest.json` setelah seluruh tabel selesai.
 
+---
+
+## Segmen AF — Perbaikan `ReferenceError: rhReadClientErrorLog is not defined` pada Halaman Log Aktivitas
+
+**Tanggal**: `2026-12-06`
+
+1. **Temuan & Akar Masalah**:
+   - Saat membuka halaman **Log Aktivitas** (`#rkp-log` -> `renderLogPage()` -> `renderClientErrorLog()` di skrip klasik desktop), browser melempar `ReferenceError: rhReadClientErrorLog is not defined`.
+   - Penyebab: `rhRecordClientError`, `rhReadClientErrorLog`, dan `rhClearClientErrorLog` didefinisikan di dalam `<script type="module">` sehingga bersifat *module-scoped* dan belum diekspor ke objek global `window` (begitu pula `rhReadInvalidateByFn` yang baru diekspor sebagai `window.rhClearReadCacheByFn`).
+2. **Perbaikan**:
+   - Mengekspor `window.rhRecordClientError`, `window.rhReadClientErrorLog`, `window.rhClearClientErrorLog`, dan `window.rhReadInvalidateByFn` di `/index.html`.
+   - Menambahkan regresi check pada Test #16 di `/tests/pure-logic.test.mjs`.
+
+---
+
+## Segmen AG — Audit Cakupan Cloning (100% vs Parsial, Storage & Checklist Manual Pasca-Cloning)
+
+**Tanggal Analisa**: `2026-12-06`
+
+1. **Hasil Reading Cakupan Storage (`server.js` & `index.html`)**:
+   - **`Restore Data & Storage ke Target` (`/api/migration/sync-to-target`)** dan **`Unduh Colab Full Restore (.ipynb)`** menyalin **seluruh bucket Storage + seluruh file fisiknya secara rekursif** (termasuk subfolder, status `public`, `file_size_limit`, dan `allowed_mime_types`: `absensi-foto`, `fotoreholz`, `evidence`, `allowance-attachments`) menggunakan `Service Role Key`.
+   - **`Unduh Backup JSON`** (`/api/migration/backup-json`) hanya mengekspor metadata bucket & seluruh baris tabel `public` (bukan file fisik Storage); **`Unduh Apps Script 00:00 WIB (.gs)`** hanya menyinkronkan delta baris tabel `public`.
+
+2. **Hasil Reading Tingkat Kelengkapan Cloning (`schema.sql`, `extensions.sql`, `edge_functions/`, `index.html`)**:
+   - **`Restore Data & Storage ke Target` (Frontend)**: menyalin **isi data tabel `public` + seluruh file Storage**, **belum** menyalin DDL skema/trigger/RPC/RLS, schema `auth`, Edge Functions, maupun Secrets. Membutuhkan skema SQL sudah dibuat di Target terlebih dahulu.
+   - **`Unduh Colab Full Restore (.ipynb)`**: paling mendekati **full clone (~95–98%)** karena menjalankan `pg_dump`/`pg_restore` (DDL, trigger, RPC, RLS, `public`, `auth`, `storage` metadata) + sync seluruh file Storage + `supabase functions download/deploy` (`api`, `photo-retention-worker`).
+
+3. **Daftar Hal yang Perlu Disesuaikan Manual Setelah Cloning Selesai**:
+   1. **Ganti `SUPABASE_URL` & `SUPABASE_ANON_KEY` hardcoded** di `/index.html` (baris `4370–4371`) ke proyek Target agar frontend tidak tetap terhubung ke proyek sumber.
+   2. **Isi ulang Edge Function Secrets** di Supabase Target (mis. `PHOTO_RETENTION_WORKER_SECRET` untuk `photo-retention-worker` tidak otomatis terbawa saat `functions deploy`).
+   3. **Verifikasi Extension PostgreSQL** (`/database/Schema/database/extensions.sql`: `pgcrypto`, `pg_trgm`, `postgis`, `uuid-ossp`, `vector`, `pg_cron`, `pg_net`) aktif di Target sebelum `pg_restore`.
+   4. **Jalankan 4 migrasi SQL** (`20261204` -> `20261205` -> `20261206` -> `20261207`) jika Target dibangun dari snapshot `schema.sql` lama, bukan dari DB live terbaru.
+   5. **Periksa URL Storage lama yang tersimpan penuh** di kolom database (mis. `https://<ref-lama>.supabase.co/storage/v1/object/public/...`) agar diperbarui ke URL Target bila proyek lama akan dinonaktifkan (`evidenceStoragePath()` di `index.html` sudah otomatis mengekstrak relative path untuk bucket `evidence`, tetapi URL publik di kolom lain tetap mengacu ke domain sumber jika belum di-`UPDATE replace`).
+   6. **Set ulang Auth `Site URL` / `Redirect URLs` & `storage.objects` RLS policies** bila tidak memakai `pg_restore` penuh.
+
+
 

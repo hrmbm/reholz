@@ -8345,6 +8345,9 @@ function rhReadClientErrorLog() {
 function rhClearClientErrorLog() {
   try { localStorage.removeItem(RH_ERROR_LOG_KEY); } catch (e) {}
 }
+window.rhRecordClientError = rhRecordClientError;
+window.rhReadClientErrorLog = rhReadClientErrorLog;
+window.rhClearClientErrorLog = rhClearClientErrorLog;
 var RH_GLOBAL_ERROR_TOAST_LAST = 0;
 function rhGlobalErrorToast(errVal, evFilename) {
   if (!rhShouldNotifyGlobalError(errVal, evFilename)) return;
@@ -8507,6 +8510,7 @@ function rhReadInvalidateByFn(fnPattern) {
 }
 window.rhClearReadCache = rhReadInvalidate;
 window.rhClearReadCacheByFn = rhReadInvalidateByFn;
+window.rhReadInvalidateByFn = rhReadInvalidateByFn;
 function rhReadSessionScope() {
   var user = (typeof S !== 'undefined' && S && S.user) || {};
   return String(SESSION_GEN) + '|' + String(user.nik || 'anonymous') + '|' + String(user.role || '').toUpperCase();
