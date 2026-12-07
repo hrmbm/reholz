@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="id"><head>
-<meta name="reholz-release" content="v14.18.0-hris-audit-fixes">
+<meta name="reholz-release" content="v14.19.0-hris-fixes">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://unpkg.com" crossorigin="">
@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/pwa-192x192.png">
-<meta name="app-release" content="v14.18.0-hris-audit-fixes">
+<meta name="app-release" content="v14.19.0-hris-fixes">
 <title>ReHolz HRIS</title>
 <meta name="description" content="Portal sistem terintegrasi untuk mengelola data karyawan ReHolz.">
 <meta property="og:title" content="ReHolz HRIS">
@@ -3880,6 +3880,7 @@ window.__APP_PREPARING_ASSETS = true;
     <button id="itab0" class="on" onclick="switchInboxTab(0)">Untuk Anda</button>
     <button id="itab1" onclick="switchInboxTab(1)">Perlu persetujuan <span class="badge-n" id="inboxBadge" style="display: none;">0</span></button>
   </div>
+  <div id="rhMobileNotifBar" class="rh-mobile-notif-bar" style="display:none"></div>
   <div id="paneNotif"><div class="empty">Memuat...</div></div>
   <div id="paneAppr" style="display:none"><div class="empty">Memuat...</div></div>
 </section>
@@ -4169,6 +4170,26 @@ window.__APP_PREPARING_ASSETS = true;
   </div>
 </div>
 
+<!-- Area Lain Warning Dialog -->
+<div class="overlay" id="ovAreaLainWarn" role="dialog" aria-modal="true" aria-labelledby="ovAreaLainWarnTitle">
+  <div class="sheet rh-arealin-warn-sheet">
+    <div class="grab"></div>
+    <div class="rh-arealin-warn-icon" aria-hidden="true">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#B77932" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>
+    </div>
+    <h3 id="ovAreaLainWarnTitle" style="justify-content:center;color:#1D3124;margin-bottom:8px">Konfirmasi Pemilihan Area Lain</h3>
+    <p id="ovAreaLainWarnMsg" style="font-size:14px;line-height:1.5;color:#2E4035;text-align:center;margin:0 0 18px">Pilih Area ini jika anda sedang ditugaskan untuk Dinas Luar (tidak berada di sekitar kota homebase anda bekerja)</p>
+    <div class="rh-arealin-warn-actions">
+      <button type="button" class="btn rh-btn-area-sekitar" id="btnAreaSekitar">Pilih area sekitar</button>
+      <button type="button" class="btn rh-btn-area-lain" id="btnLanjutkanAreaLain">Lanjutkan Area Lain</button>
+    </div>
+  </div>
+</div>
+
 <!-- Offline Connectivity Indicator & PWA Install Guide -->
 <div id="rhOfflineBanner" class="rh-offline-banner" role="status" aria-live="polite" style="display:none">
   <span class="rh-offline-dot" aria-hidden="true"></span>
@@ -4374,8 +4395,8 @@ if (typeof window !== 'undefined') {
   window.SUPABASE_ANON_KEY = SUPABASE_ANON_KEY;
 }
 var APP_VERSION = '6.9-REHOLZ-REIMBURSEMENT-REALIZATION-APPROVAL-SDR'; // Kept in sync with existing app-version RPC to avoid forced reload loops.
-var RH_HTML_RELEASE = 'v14.18.0-hris-audit-fixes';
-var RH_DISPLAY_VERSION = 'v14.18.0';
+var RH_HTML_RELEASE = 'v14.19.0-hris-fixes';
+var RH_DISPLAY_VERSION = 'v14.19.0';
 var RH_RELEASE_STORAGE_KEY = 'reh_html_release_seen';
 var RH_RELEASE_UPGRADE_ACTIVE = false;
 var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
@@ -4818,6 +4839,15 @@ function rhApplyWorkRulesToRuntime(rules) {
     FACE_UI_CONFIG.freshSubmitMs = RH_WORK_RULES.attendancePolicy.freshSubmitMs;
   }
   try { localStorage.setItem(RH_WORK_RULES_STORAGE_KEY, JSON.stringify(RH_WORK_RULES)); } catch (e) {}
+  try {
+    if (typeof S !== 'undefined' && S && S.user && S.user.nik && typeof rhIsEffectiveApproverUser === 'function') {
+      var empPool = (typeof DATA !== 'undefined' && DATA) ? ((DATA.karList || []).concat(DATA.empList || [])) : [];
+      var rawSub = !!(S._rawHasSubordinates);
+      S.approver = rhIsEffectiveApproverUser(S.user, rawSub, RH_WORK_RULES, empPool);
+      if (typeof applyRoleMenus === 'function') applyRoleMenus();
+      if (typeof window.refreshDesktopShellRoles === 'function') window.refreshDesktopShellRoles();
+    }
+  } catch (e) {}
   try { if (typeof renderHomeAnnouncement === 'function') renderHomeAnnouncement(); } catch (e) {}
   try { if (typeof window.refreshTimeOffAttachmentLabels === 'function') window.refreshTimeOffAttachmentLabels(); } catch (e) {}
   return RH_WORK_RULES;
@@ -5906,8 +5936,8 @@ function rhNormalizeApprovalDelegations(list) {
   var seen = Object.create(null);
   list.forEach(function (raw, idx) {
     if (!raw || typeof raw !== 'object') return;
-    var delegatorNik = String(raw.delegatorNik || raw.delegator_nik || raw.fromNik || '').trim();
-    var delegateNik = String(raw.delegateNik || raw.delegate_nik || raw.toNik || '').trim();
+    var delegatorNik = String(raw.delegatorNik || raw.delegator_nik || raw.fromNik || raw.from_nik || '').trim();
+    var delegateNik = String(raw.delegateNik || raw.delegate_nik || raw.toNik || raw.to_nik || '').trim();
     if (!delegatorNik || !delegateNik) return;
     if (delegatorNik.toUpperCase() === delegateNik.toUpperCase()) return;
     var startDate = String(raw.startDate || raw.start_date || '').trim().slice(0, 10);
@@ -6720,30 +6750,43 @@ function rhComputeIncentiveRowTotals(row, formula) {
   var job = String(row.job_code || row.jobCode || '').trim().toUpperCase();
   var isNoMealTransportJob = (job === 'HYBRID' || job === 'WFA');
 
-  var meal = isNoMealTransportJob ? 0 : pickZero(['meal_amount', 'total_meal']);
-  var transport = isNoMealTransportJob ? 0 : pickZero(['transport_amount', 'total_transport']);
-  var phone = pickZero(['phone_amount', 'total_phone']);
+  var exclRaw = row.excluded_components || row.excludedComponents || [];
+  var exclList = Array.isArray(exclRaw)
+    ? exclRaw
+    : (typeof exclRaw === 'string' ? exclRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : []);
+  var exclSet = Object.create(null);
+  exclList.forEach(function (k) { var u = String(k || '').trim().toUpperCase(); if (u) exclSet[u] = true; });
+  if (row.is_excluded === true && !exclList.length) exclSet.ALL = true;
+  function isExcl(key) { return !!(exclSet.ALL || exclSet[key]); }
+
+  var meal = (isNoMealTransportJob || isExcl('MEAL')) ? 0 : pickZero(['meal_amount', 'total_meal']);
+  var transport = (isNoMealTransportJob || isExcl('TRANSPORT')) ? 0 : pickZero(['transport_amount', 'total_transport']);
+  var phone = isExcl('PHONE') ? 0 : pickZero(['phone_amount', 'total_phone']);
   var area1Raw = pickNum(['area_1_amount', 'outside_area1_amount', 'area1_amount', 'dinas_luar_area1_amount']);
   var area2Raw = pickNum(['area_2_amount', 'outside_area2_amount', 'area2_amount', 'dinas_luar_area2_amount']);
   var area3Raw = pickNum(['area_3_amount', 'outside_area3_amount', 'area3_amount', 'dinas_luar_area3_amount']);
   var area4Raw = pickNum(['area_4_amount', 'outside_area4_amount', 'area4_amount', 'dinas_luar_area4_amount']);
   var areaLainRaw = pickNum(['area_lain_amount', 'outside_area_lain_amount', 'area_other_amount', 'dinas_luar_area_lain_amount']);
   var hasAreaBreakdown = [area1Raw, area2Raw, area3Raw, area4Raw, areaLainRaw].some(function (v) { return v !== null; });
-  var area1 = area1Raw || 0, area2 = area2Raw || 0, area3 = area3Raw || 0, area4 = area4Raw || 0, areaLain = areaLainRaw || 0;
+  var area1 = isExcl('OUTSIDE') ? 0 : (area1Raw || 0);
+  var area2 = isExcl('OUTSIDE') ? 0 : (area2Raw || 0);
+  var area3 = isExcl('OUTSIDE') ? 0 : (area3Raw || 0);
+  var area4 = isExcl('OUTSIDE') ? 0 : (area4Raw || 0);
+  var areaLain = isExcl('OUTSIDE') ? 0 : (areaLainRaw || 0);
   var areaSum = area1 + area2 + area3 + area4 + areaLain;
   var explicitOutside = pickNum(['outside_amount', 'dinas_luar_amount', 'total_outside']);
-  var outside = hasAreaBreakdown ? areaSum : (explicitOutside || 0);
-  var familyTrip = pickZero(['family_trip_amount', 'family_compensation_amount', 'compensation_family_trip_amount', 'kompensasi_pulang_keluarga']);
-  var picket = pickZero(['picket_amount', 'uang_piket_amount']);
-  var extraTransport = pickZero(['extra_transport_amount', 'extra_transport_subsidy_amount', 'subsidi_ekstra_transport']);
-  var reimEntertain = pickZero(['reimbursement_entertain_amount', 'entertain_amount']);
-  var reimTransport = pickZero(['reimbursement_transport_amount']);
-  var reimOverbudget = pickZero(['reimbursement_over_budget_amount', 'over_budget_amount']);
-  var underpayment = pickZero(['underpayment_last_month_amount', 'kurang_bayar_bulan_lalu']);
+  var outside = isExcl('OUTSIDE') ? 0 : (hasAreaBreakdown ? areaSum : (explicitOutside || 0));
+  var familyTrip = isExcl('FAMILY_TRIP') ? 0 : pickZero(['family_trip_amount', 'family_compensation_amount', 'compensation_family_trip_amount', 'kompensasi_pulang_keluarga']);
+  var picket = isExcl('PIKET') ? 0 : pickZero(['picket_amount', 'uang_piket_amount']);
+  var extraTransport = isExcl('EXTRA_TRANSPORT') ? 0 : pickZero(['extra_transport_amount', 'extra_transport_subsidy_amount', 'subsidi_ekstra_transport']);
+  var reimEntertain = isExcl('REIMBURSEMENT') ? 0 : pickZero(['reimbursement_entertain_amount', 'entertain_amount']);
+  var reimTransport = isExcl('REIMBURSEMENT') ? 0 : pickZero(['reimbursement_transport_amount']);
+  var reimOverbudget = isExcl('REIMBURSEMENT') ? 0 : pickZero(['reimbursement_over_budget_amount', 'over_budget_amount']);
+  var underpayment = isExcl('ALL') ? 0 : pickZero(['underpayment_last_month_amount', 'kurang_bayar_bulan_lalu']);
 
   var componentSum = meal + transport + phone + outside + familyTrip + picket + extraTransport + reimEntertain + reimTransport + underpayment;
   var rawTotal = pickNum(['total_amount', 'grand_total', 'total', 'net_amount', 'payable_amount']);
-  var total = (componentSum === 0 && !isNoMealTransportJob && rawTotal !== null && rawTotal > 0 && !hasAreaBreakdown && explicitOutside === null) ? rawTotal : componentSum;
+  var total = (componentSum === 0 && !isNoMealTransportJob && !Object.keys(exclSet).length && rawTotal !== null && rawTotal > 0 && !hasAreaBreakdown && explicitOutside === null) ? rawTotal : componentSum;
 
   var mealRate = Number(job === 'OB' ? cfg.meal_ob : cfg.meal_other);
   if (!Number.isFinite(mealRate) || mealRate < 0) mealRate = 0;
@@ -6753,30 +6796,30 @@ function rhComputeIncentiveRowTotals(row, formula) {
   if (!Number.isFinite(phoneRate) || phoneRate < 0) phoneRate = 0;
 
   var mealDaysRaw = pickNum(['meal_days']);
-  var mealDays = isNoMealTransportJob ? 0 : (mealDaysRaw !== null
+  var mealDays = (isNoMealTransportJob || isExcl('MEAL')) ? 0 : (mealDaysRaw !== null
     ? mealDaysRaw
     : (details.length
         ? details.filter(function (d) { return d && (d.meal_eligible === true || Number(d.meal_amount) > 0); }).length
         : (mealRate > 0 && meal > 0 ? Math.round(meal / mealRate) : 0)));
 
   var transportDaysRaw = pickNum(['transport_days']);
-  var transportDays = isNoMealTransportJob ? 0 : (transportDaysRaw !== null
+  var transportDays = (isNoMealTransportJob || isExcl('TRANSPORT')) ? 0 : (transportDaysRaw !== null
     ? transportDaysRaw
     : (details.length
         ? details.filter(function (d) { return d && d.transport_eligible === true; }).length
         : (transportRate > 0 && transport > 0 ? Math.round(transport / transportRate) : 0)));
 
   var phoneDaysRaw = pickNum(['phone_days']);
-  var phoneDays = phoneDaysRaw !== null
+  var phoneDays = isExcl('PHONE') ? 0 : (phoneDaysRaw !== null
     ? phoneDaysRaw
     : (details.length
         ? details.filter(function (d) { return d && d.phone_eligible === true; }).length
-        : (phoneRate > 0 && phone > 0 ? Math.round(phone / phoneRate) : 0));
+        : (phoneRate > 0 && phone > 0 ? Math.round(phone / phoneRate) : 0)));
 
   var picketHoursRaw = pickNum(['picket_hours']);
-  var picketHours = picketHoursRaw !== null
+  var picketHours = isExcl('PIKET') ? 0 : (picketHoursRaw !== null
     ? picketHoursRaw
-    : details.reduce(function (acc, d) { return acc + (Number(d && d.picket_hours_paid) || 0); }, 0);
+    : details.reduce(function (acc, d) { return acc + (Number(d && d.picket_hours_paid) || 0); }, 0));
 
   return {
     meal: meal,
@@ -7352,7 +7395,7 @@ function rhDefaultRolePermissions() {
       adminAccess: { viewAdminMenus: false, editMasterData: false, processApprovals: false },
       desktopMenus: {
         dash: false, emp: false, pfile: false, att: false, attmap: false, sales: false,
-        cuti: false, rekap: false, reimbursementRequest: true, timeoffRequest: true,
+        cuti: false, rekap: false, reimbursementRequest: true, reimbursementRecap: false, timeoffRequest: true,
         'incentive-employee': false, 'incentive-audit': false, 'incentive-settings': false, 'my-approvals': false,
         loc: false, log: false, settings: false
       },
@@ -7366,7 +7409,7 @@ function rhDefaultRolePermissions() {
       adminAccess: { viewAdminMenus: false, editMasterData: false, processApprovals: true },
       desktopMenus: {
         dash: true, emp: false, pfile: false, att: true, attmap: true, sales: true,
-        cuti: true, rekap: true, reimbursementRequest: true, timeoffRequest: true,
+        cuti: true, rekap: true, reimbursementRequest: true, reimbursementRecap: true, timeoffRequest: true,
         'incentive-employee': false, 'incentive-audit': false, 'incentive-settings': false, 'my-approvals': true,
         loc: false, log: false, settings: false
       },
@@ -7380,7 +7423,7 @@ function rhDefaultRolePermissions() {
       adminAccess: { viewAdminMenus: true, editMasterData: false, processApprovals: false },
       desktopMenus: {
         dash: true, emp: true, pfile: true, att: true, attmap: true, sales: true,
-        cuti: true, rekap: true, reimbursementRequest: true, timeoffRequest: true,
+        cuti: true, rekap: true, reimbursementRequest: true, reimbursementRecap: true, timeoffRequest: true,
         'incentive-employee': true, 'incentive-audit': true, 'incentive-settings': true, 'my-approvals': true,
         loc: true, log: true, settings: true
       },
@@ -7394,7 +7437,7 @@ function rhDefaultRolePermissions() {
       adminAccess: { viewAdminMenus: true, editMasterData: true, processApprovals: true },
       desktopMenus: {
         dash: true, emp: true, pfile: true, att: true, attmap: true, sales: true,
-        cuti: true, rekap: true, reimbursementRequest: true, timeoffRequest: true,
+        cuti: true, rekap: true, reimbursementRequest: true, reimbursementRecap: true, timeoffRequest: true,
         'incentive-employee': true, 'incentive-audit': true, 'incentive-settings': true, 'my-approvals': true,
         loc: true, log: true, settings: true
       },
@@ -8049,10 +8092,82 @@ function rhComputeApproverNotificationState(queue, nowDate, lastShownDateIso) {
     minuteWib: minuteWib,
     totalPending: totalPending,
     shouldNotify: shouldNotify,
-    title: totalPending > 0 ? ('ReHolz HRIS: ' + totalPending + ' Pengajuan Menunggu Persetujuan') : 'ReHolz HRIS',
-    body: parts.length ? ('Menunggu tindakan Anda: ' + parts.join(' · ')) : 'Tidak ada pengajuan menunggu persetujuan.'
+    title: totalPending > 0
+      ? ('Ada ' + totalPending + ' Pengajuan yang menunggu Approval Anda')
+      : 'Ada 0 Pengajuan yang menunggu Approval Anda',
+    body: parts.length
+      ? (parts.join(' · ') + ' — Ketuk untuk meninjau & memproses persetujuan.')
+      : 'Pengingat harian Approver (10:00 WIB) aktif. Saat ini tidak ada antrean menunggu.'
   };
 }
+
+var RH_NOTIF_SOUND_KEY = 'rh_notif_sound_v1';
+var __rhAudioCtx = null;
+function rhIsNotifSoundEnabled() {
+  try { return localStorage.getItem(RH_NOTIF_SOUND_KEY) !== '0'; } catch (e) { return true; }
+}
+function rhSetNotifSoundEnabled(enabled) {
+  try { localStorage.setItem(RH_NOTIF_SOUND_KEY, enabled ? '1' : '0'); } catch (e) {}
+  try {
+    if (typeof updateBadges === 'function') updateBadges();
+    if (typeof window.paintDeskNotifItems === 'function') window.paintDeskNotifItems();
+    if (typeof window.rhRenderMobileNotifBar === 'function') window.rhRenderMobileNotifBar();
+  } catch (e) {}
+  return !!enabled;
+}
+function rhUnlockNotifAudio() {
+  try {
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!__rhAudioCtx) __rhAudioCtx = new AudioCtx();
+    if (__rhAudioCtx.state === 'suspended' && typeof __rhAudioCtx.resume === 'function') {
+      __rhAudioCtx.resume().catch(function () {});
+    }
+    return __rhAudioCtx;
+  } catch (e) { return null; }
+}
+function rhPlayNotificationChime(force) {
+  try {
+    if (!force && !rhIsNotifSoundEnabled()) return false;
+    var ctx = rhUnlockNotifAudio();
+    if (!ctx || typeof ctx.createOscillator !== 'function') return false;
+    var playSeq = function () {
+      var now = ctx.currentTime;
+      var notes = [
+        { freq: 880, start: 0, dur: 0.14, gain: 0.14 },
+        { freq: 1174.66, start: 0.12, dur: 0.16, gain: 0.16 },
+        { freq: 1318.51, start: 0.25, dur: 0.26, gain: 0.15 }
+      ];
+      notes.forEach(function (n) {
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, now + n.start);
+        g.gain.setValueAtTime(0.0001, now + n.start);
+        g.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + n.start);
+        osc.stop(now + n.start + n.dur + 0.02);
+      });
+    };
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(playSeq).catch(function () {});
+    } else {
+      playSeq();
+    }
+    return true;
+  } catch (e) { return false; }
+}
+if (typeof document !== 'undefined' && !window.__rhAudioUnlockBound) {
+  window.__rhAudioUnlockBound = true;
+  document.addEventListener('pointerdown', rhUnlockNotifAudio, { passive: true, once: true });
+  document.addEventListener('keydown', rhUnlockNotifAudio, { passive: true, once: true });
+}
+window.rhIsNotifSoundEnabled = rhIsNotifSoundEnabled;
+window.rhSetNotifSoundEnabled = rhSetNotifSoundEnabled;
+window.rhPlayNotificationChime = rhPlayNotificationChime;
 
 var RH_MIGRATION_VAULT_STORAGE_KEY = 'rh_migration_vault_v1';
 var RH_COLAB_DIRECT_URL = 'https://colab.research.google.com/github/hrmbm/reholz/blob/main/colab/ReHolz_Full_Supabase_Migration.ipynb';
@@ -9346,7 +9461,7 @@ function registerAppServiceWorker() {
       rhPerformReleaseReload('sw-update').catch(function () { window.__rhSwReloading = false; });
     });
   }
-  return navigator.serviceWorker.register('./sw.js?v=96', { scope: './', updateViaCache: 'none' }).then(function(registration) {
+  return navigator.serviceWorker.register('./sw.js?v=97', { scope: './', updateViaCache: 'none' }).then(function(registration) {
     if (registration && typeof registration.addEventListener === 'function' && !registration.__rhUpdateBound) {
       registration.__rhUpdateBound = true;
       registration.addEventListener('updatefound', function () {
@@ -11406,6 +11521,7 @@ async function refreshAttendanceContext(forceOfficeList) {
   S.sisaCT = bootstrap.sisaCuti;
   S.face = bootstrap.faceStatus || { registered: false, canRegister: false };
   await rhLoadWorkRules(true).catch(function () {});
+  S._rawHasSubordinates = bootstrap.hasSubordinates === true;
   S.approver = rhIsEffectiveApproverUser(S.user, bootstrap.hasSubordinates === true, RH_WORK_RULES, (DATA.karList || []).concat(DATA.empList || []));
   S.pendingTotal = S.approver ? (bootstrap.pendingTotal || 0) : 0;
   S.office = await resolveOfficeForBranch(bootstrap.profile, bootstrap.office, !!forceOfficeList);
@@ -11594,6 +11710,7 @@ function loadBootstrap(options) {
     S.status = b.status;
     S.sisaCT = b.sisaCuti;
     S.face = b.faceStatus || { registered: false, canRegister: false };
+    S._rawHasSubordinates = b.hasSubordinates === true;
     S.approver = rhIsEffectiveApproverUser(S.user, b.hasSubordinates === true, RH_WORK_RULES, (DATA.karList || []).concat(DATA.empList || []));
     S.pendingTotal = S.approver ? (b.pendingTotal || 0) : 0;
     saveSession();
@@ -11633,18 +11750,37 @@ function rhSyncPwaBadgeAndReminder(badgeCount, pending, unread) {
       }
       if ('serviceWorker' in navigator) {
         var queue = (typeof DATA !== 'undefined' && DATA && DATA.appr) || {};
+        var breakdown = {
+          absensi: Array.isArray(queue.absensi) ? queue.absensi.length : 0,
+          cuti: Array.isArray(queue.cuti) ? queue.cuti.length : 0,
+          reimbursement: Array.isArray(queue.reimbursement) ? queue.reimbursement.length : 0,
+          checkpoints: Array.isArray(queue.checkpoints) ? queue.checkpoints.length : 0
+        };
+        var computed = rhComputeApproverNotificationState(queue, new Date(), '');
+        var isAppr = !!(S && S.approver);
+        var soundOn = rhIsNotifSoundEnabled();
+        var cleanPending = Math.max(0, Number(pending != null ? pending : computed.totalPending));
         var payload = {
           type: 'SET_APP_BADGE',
+          count: badgeCount,
           badgeCount: badgeCount,
-          pendingTotal: pending,
+          pendingTotal: cleanPending,
           unreadTotal: unread,
-          isApprover: !!(S && S.approver),
+          enabled: isAppr,
+          isApprover: isAppr,
+          soundEnabled: soundOn,
           approverName: (S && S.user && S.user.nama) || '',
-          breakdown: {
-            absensi: Array.isArray(queue.absensi) ? queue.absensi.length : 0,
-            cuti: Array.isArray(queue.cuti) ? queue.cuti.length : 0,
-            reimbursement: Array.isArray(queue.reimbursement) ? queue.reimbursement.length : 0,
-            checkpoints: Array.isArray(queue.checkpoints) ? queue.checkpoints.length : 0
+          summaryText: computed.body,
+          breakdown: breakdown,
+          state: {
+            enabled: isAppr,
+            isApprover: isAppr,
+            pendingTotal: cleanPending,
+            badgeCount: badgeCount,
+            soundEnabled: soundOn,
+            approverName: (S && S.user && S.user.nama) || '',
+            summaryText: computed.body,
+            breakdown: breakdown
           }
         };
         if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage(payload);
@@ -11659,6 +11795,7 @@ function rhSyncPwaBadgeAndReminder(badgeCount, pending, unread) {
       }
     }
     if (typeof rhCheck10WibApproverNotification === 'function') rhCheck10WibApproverNotification(false);
+    if (typeof rhRenderMobileNotifBar === 'function') rhRenderMobileNotifBar();
   } catch (e) {}
 }
 
@@ -11669,42 +11806,56 @@ function rhGet10WibLastNotifiedKey() {
 
 function rhCheck10WibApproverNotification(manualTest) {
   try {
-    if (!S || !S.user || !S.approver) return false;
+    if (!S || !S.user || (!S.approver && !manualTest)) return false;
     var queue = (DATA && DATA.appr) || {};
     var lastIso = '';
     try { lastIso = localStorage.getItem(rhGet10WibLastNotifiedKey()) || ''; } catch (e) {}
     var info = rhComputeApproverNotificationState(queue, new Date(), manualTest ? '' : lastIso);
     if (!manualTest && !info.shouldNotify) return false;
+    var soundEnabled = rhIsNotifSoundEnabled();
+    var title = info.title;
+    var body = info.body;
     if (manualTest && info.totalPending <= 0) {
-      info = Object.assign({}, info, {
-        title: 'ReHolz HRIS — Pengingat Approver 10:00 WIB',
-        body: 'Pengingat aktif: notifikasi akan dikirim setiap pukul 10:00 WIB saat ada pengajuan menunggu persetujuan.'
-      });
+      title = 'Ada 0 Pengajuan yang menunggu Approval Anda';
+      body = 'Pengingat harian Approver (10:00 WIB) aktif. Notifikasi akan berbunyi saat ada pengajuan menunggu approval.';
     }
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    if (manualTest) {
+      rhPlayNotificationChime(true);
+    } else if (soundEnabled) {
+      rhPlayNotificationChime(false);
+    }
+    if (typeof Notification === 'undefined') return !!manualTest;
+    if (Notification.permission !== 'granted') return false;
     var opts = {
-      body: info.body,
+      body: body,
       icon: './assets/pwa-192x192.png',
       badge: './assets/pwa-192x192.png',
-      tag: 'reholz-approver-10wib-' + info.todayWib,
+      tag: manualTest ? 'reholz-approver-test' : ('reholz-approver-10wib-' + info.todayWib),
+      renotify: true,
+      silent: !soundEnabled,
+      vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
+      requireInteraction: info.totalPending > 0,
+      actions: [{ action: 'open', title: 'Buka Approval' }],
       data: { open: 'approvals' }
     };
     var shown = false;
     if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then(function (reg) {
-        if (reg && typeof reg.showNotification === 'function') {
-          reg.showNotification(info.title, opts).catch(function () {
-            try { new Notification(info.title, opts); } catch (e) {}
+        if (reg && reg.active) {
+          reg.active.postMessage({ type: 'APPROVER_REMINDER_CHECK', forceTest: !!manualTest });
+        } else if (reg && typeof reg.showNotification === 'function') {
+          reg.showNotification(title, opts).catch(function () {
+            try { new Notification(title, opts); } catch (e) {}
           });
         } else {
-          try { new Notification(info.title, opts); } catch (e) {}
+          try { new Notification(title, opts); } catch (e) {}
         }
       }).catch(function () {
-        try { new Notification(info.title, opts); } catch (e) {}
+        try { new Notification(title, opts); } catch (e) {}
       });
       shown = true;
     } else {
-      new Notification(info.title, opts);
+      new Notification(title, opts);
       shown = true;
     }
     if (shown && !manualTest) {
@@ -11715,11 +11866,90 @@ function rhCheck10WibApproverNotification(manualTest) {
 }
 window.rhCheck10WibApproverNotification = rhCheck10WibApproverNotification;
 
+function rhRenderMobileNotifBar() {
+  var bar = document.getElementById('rhMobileNotifBar');
+  if (!bar) return;
+  if (!S || !S.user || !S.approver) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  var perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+  var soundOn = rhIsNotifSoundEnabled();
+  var permText = perm === 'granted' ? 'Aktif (10:00 WIB)' : (perm === 'denied' ? 'Diblokir browser' : (perm === 'unsupported' ? 'Browser tidak dukung' : 'Belum diizinkan'));
+  bar.style.display = 'flex';
+  bar.innerHTML =
+    '<div class="rh-mobile-notif-meta"><b>Notifikasi &amp; Nada Approval</b><span>Status: ' + esc(permText) + ' · Nada: ' + (soundOn ? 'Aktif' : 'Senyap') + '</span></div>' +
+    '<div class="rh-mobile-notif-btns">' +
+      (perm !== 'granted' && perm !== 'unsupported' ? '<button type="button" class="rh-mn-btn primary" id="rhMobileNotifEnableBtn">Aktifkan</button>' : '') +
+      '<button type="button" class="rh-mn-btn" id="rhMobileNotifSoundBtn">' + (soundOn ? '🔊 Nada Aktif' : '🔇 Senyap') + '</button>' +
+      '<button type="button" class="rh-mn-btn" id="rhMobileNotifTestBtn">Tes Notif</button>' +
+    '</div>';
+  var enBtn = document.getElementById('rhMobileNotifEnableBtn');
+  if (enBtn) enBtn.onclick = function () {
+    rhUnlockNotifAudio();
+    if (typeof Notification !== 'undefined') {
+      Notification.requestPermission().then(function () {
+        rhRenderMobileNotifBar();
+        if (typeof updateBadges === 'function') updateBadges();
+      });
+    }
+  };
+  var sBtn = document.getElementById('rhMobileNotifSoundBtn');
+  if (sBtn) sBtn.onclick = function () {
+    var next = !rhIsNotifSoundEnabled();
+    rhUnlockNotifAudio();
+    rhSetNotifSoundEnabled(next);
+    if (next) rhPlayNotificationChime(true);
+    toast(next ? 'Nada notifikasi diaktifkan.' : 'Nada notifikasi disenyapkan.');
+  };
+  var tBtn = document.getElementById('rhMobileNotifTestBtn');
+  if (tBtn) tBtn.onclick = function () {
+    rhUnlockNotifAudio();
+    var p = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+    if (p === 'default' && typeof Notification.requestPermission === 'function') {
+      Notification.requestPermission().then(function () {
+        rhRenderMobileNotifBar();
+        rhCheck10WibApproverNotification(true);
+        toast('Notifikasi & nada pengingat dikirim.');
+      });
+      return;
+    }
+    var ok = rhCheck10WibApproverNotification(true);
+    toast(ok ? 'Notifikasi & nada pengingat dikirim.' : 'Nada diputar. Aktifkan izin notifikasi browser untuk popup layar.');
+  };
+}
+window.rhRenderMobileNotifBar = rhRenderMobileNotifBar;
+
 function rhInit10WibApproverTimer() {
-  if (window.__rh10WibTimer) return;
-  window.__rh10WibTimer = setInterval(function () {
-    rhCheck10WibApproverNotification(false);
-  }, 60000);
+  if (!window.__rh10WibTimer) {
+    window.__rh10WibTimer = setInterval(function () {
+      rhCheck10WibApproverNotification(false);
+    }, 60000);
+  }
+  if (!window.__rh10WibWakeBound && typeof document !== 'undefined') {
+    window.__rh10WibWakeBound = true;
+    var onWake = function () {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      rhCheck10WibApproverNotification(false);
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+  }
+  if (!window.__rhSwMsgBound && typeof navigator !== 'undefined' && navigator.serviceWorker) {
+    window.__rhSwMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', function (ev) {
+      var msg = ev && ev.data ? ev.data : {};
+      if (msg.type === 'REHOLZ_PLAY_NOTIF_SOUND') {
+        rhPlayNotificationChime(false);
+      } else if (msg.type === 'REHOLZ_OPEN_APPROVALS') {
+        try {
+          if (document.body && document.body.classList.contains('rh-desk-on') && window.RHDeskApi && typeof window.RHDeskApi.go === 'function') {
+            window.RHDeskApi.go('my-approvals');
+          } else if (typeof go === 'function') {
+            go('s-inbox');
+            if (typeof switchInboxTab === 'function') switchInboxTab(1);
+          }
+        } catch (e) {}
+      }
+    });
+  }
 }
 rhInit10WibApproverTimer();
 
@@ -12563,12 +12793,72 @@ function outsideCancel() {
   cancelAttendance();
 }
 
+function rhPromptAreaLainWarning(pendingProceed) {
+  var warnOv = $('ovAreaLainWarn');
+  var btnSekitar = $('btnAreaSekitar');
+  var btnLanjut = $('btnLanjutkanAreaLain');
+  if (!warnOv) return;
+  ATT.areaLainPendingProceed = !!pendingProceed;
+  warnOv.classList.add('on');
+  if (!warnOv.dataset.bound) {
+    warnOv.dataset.bound = '1';
+    if (btnSekitar) btnSekitar.addEventListener('click', function () {
+      var areaEl = $('outArea');
+      if (areaEl) {
+        var hasSekitar = Array.prototype.some.call(areaEl.options || [], function (o) {
+          return String(o.value || '').trim().toUpperCase() === 'AREA SEKITAR';
+        });
+        if (hasSekitar) {
+          var matchOpt = Array.prototype.find.call(areaEl.options || [], function (o) {
+            return String(o.value || '').trim().toUpperCase() === 'AREA SEKITAR';
+          });
+          areaEl.value = matchOpt ? matchOpt.value : '';
+        } else {
+          areaEl.value = '';
+        }
+      }
+      ATT.areaLainConfirmed = false;
+      ATT.areaLainPendingProceed = false;
+      warnOv.classList.remove('on');
+    });
+    if (btnLanjut) btnLanjut.addEventListener('click', function () {
+      var areaEl = $('outArea');
+      if (areaEl) {
+        var hasLain = Array.prototype.some.call(areaEl.options || [], function (o) {
+          return String(o.value || '').trim().toUpperCase() === 'AREA LAIN';
+        });
+        if (hasLain) areaEl.value = 'Area Lain';
+      }
+      ATT.areaLainConfirmed = true;
+      var shouldContinue = !!ATT.areaLainPendingProceed;
+      ATT.areaLainPendingProceed = false;
+      warnOv.classList.remove('on');
+      if (shouldContinue) outsideProceed();
+    });
+  }
+}
+
 function openOutside() {
   if (ATT.recheckingOutside || ATT.outsideDialogShown) return;
   ATT.outsideDialogShown = true;
+  ATT.areaLainConfirmed = false;
+  ATT.areaLainPendingProceed = false;
   var area=$('outArea'),title=$('outTitle'),body=$('outBody'),msg=$('outNoteRequiredMsg'),note=$('outNote'),label=$('outAreaLabel');
   var primary=$('outPrimary'), areaField=$('outAreaField');
   if (area) area.disabled = false;
+  if (area && !area.dataset.areaLainWarnBound) {
+    area.dataset.areaLainWarnBound = '1';
+    area.addEventListener('change', function () {
+      var val = String(this.value || '').trim().toUpperCase();
+      if (val === 'AREA LAIN') {
+        ATT.areaLainConfirmed = false;
+        rhPromptAreaLainWarning(false);
+      } else {
+        ATT.areaLainConfirmed = false;
+        ATT.areaLainPendingProceed = false;
+      }
+    });
+  }
   var chk = inOfficeCheck();
   var where = isFinite(chk.distance) ? ('Titik GPS berjarak sekitar ' + Math.round(chk.distance) + ' m dari kantor.') : '';
   var accuracyNote = chk.uncertainOutside
@@ -12591,6 +12881,7 @@ function openOutside() {
       area.innerHTML = '<option value="' + esc(ATT.areaLock) + '">' + esc(ATT.areaLock) + ' · mengikuti Clock In</option>';
       area.value = ATT.areaLock;
       area.disabled = true;
+      if(String(ATT.areaLock || '').trim().toUpperCase() === 'AREA LAIN') ATT.areaLainConfirmed = true;
       if(body) body.textContent=(where ? where + ' ' : '') + 'Area Clock Out mengikuti area Clock In hari ini.' + (standbyNoteOpt?' Catatan opsional saat Standby.':'') + accuracyNote;
     } else {
       if(body) body.textContent=(where ? where + ' ' : '') + (standbyNoteOpt?'Pilih area Clock Out. Catatan opsional saat Standby.':'Pilih area dan isi keterangan Clock Out di luar kantor.') + accuracyNote;
@@ -12677,6 +12968,10 @@ function outsideProceed() {
   if (!area) {
     toast('Pilih area/lokasi sebelum melanjutkan ' + (ATT.type === 'PULANG' ? 'Clock Out.' : 'Clock In.'));
     $('outArea').focus();
+    return;
+  }
+  if (String(area || '').trim().toUpperCase() === 'AREA LAIN' && !ATT.areaLainConfirmed) {
+    rhPromptAreaLainWarning(true);
     return;
   }
   if (ATT.type === 'PULANG' && ATT.areaLock && area !== ATT.areaLock) {
@@ -15849,6 +16144,7 @@ function completeMyNotificationTitle(n) {
 window.completeMyNotificationTitle = completeMyNotificationTitle;
 
 function renderNotifs(force) {
+  if (typeof rhRenderMobileNotifBar === 'function') rhRenderMobileNotifBar();
   var userKey = String(S.user && S.user.nik || '');
   if (!force && RH_NOTIF_STATE.mobileUser === userKey && RH_NOTIF_STATE.mobileAt && Date.now() - RH_NOTIF_STATE.mobileAt < 180000 && RH_NOTIF_STATE.mobileHtml) {
     $('paneNotif').innerHTML = RH_NOTIF_STATE.mobileHtml;
@@ -18475,6 +18771,7 @@ function downloadAppHtml() {
         <button type="button" class="rk-parent" onclick="RHDeskApi.rkToggleGroup(this)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h4"/></svg>Reimbursement<span class="rk-chev">▾</span></button>
         <div class="rk-sub">
           <button data-p="reimbursementRequest"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5M8 17h4"/></svg>Pengajuan Reimbursement</button>
+          <button data-p="reimbursementRecap"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h5"/><path d="M15 16l2 2 3-3"/></svg>Rekap Reimbursement</button>
         </div>
       </div>
 
@@ -18491,7 +18788,6 @@ function downloadAppHtml() {
         <div class="rk-sub">
           <button data-p="incentive-employee"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5M17 8h4M19 6v4M17 15h4M17 19h4"/></svg>Rekap Insentif</button>
           <button data-p="incentive-audit"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Audit Insentif</button>
-          <button data-p="incentive-settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#007850" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.1-.1a1.7 1.7 0 0 0-1.8.5l-.1.1h-3.4l-.1-.1a1.7 1.7 0 0 0-1.8-.5l-.1.1L9 17l.1-.1a1.7 1.7 0 0 0 .3-1.9l-.1-.1v-3.4l.1-.1a1.7 1.7 0 0 0-.3-1.9L9 9.4l1.7-2.9.1.1a1.7 1.7 0 0 0 1.8-.5l.1-.1h3.4l.1.1a1.7 1.7 0 0 0 1.8.5l.1-.1 1.7 2.9-.1.1a1.7 1.7 0 0 0-.3 1.9l.1.1v3.4z"/></svg>Setting Insentif</button>
         </div>
       </div>
       <div class="rk-group">
@@ -18600,6 +18896,7 @@ function downloadAppHtml() {
     <section class="rk-page" id="rkp-cuti"></section>
     <section class="rk-page" id="rkp-timeoffRequest"></section>
     <section class="rk-page" id="rkp-reimbursementRequest"><div class="rk-reimbursement-desktop-page"><div id="rkDeskReimbursementMount"></div></div></section>
+    <section class="rk-page" id="rkp-reimbursementRecap"></section>
     <section class="rk-page" id="rkp-lap"></section>
     <section class="rk-page" id="rkp-users"></section>
     <section class="rk-page" id="rkp-log"></section>
@@ -18683,6 +18980,7 @@ function downloadAppHtml() {
     cuti: ['Rekap Time Off', 'Rekapitulasi Ketidak Hadiran Karyawan'],
     timeoffRequest: ['Cuti Karyawan', 'Daftar pengajuan cuti karyawan'],
     reimbursementRequest: ['Pengajuan Reimbursement', ''],
+    reimbursementRecap: ['Rekap Reimbursement', ''],
     'my-approvals': ['Menunggu Persetujuan', ''],
     loc: ['Lokasi Kantor', 'Lokasi presensi dan radius area per cabang'],
     lap: ['Laporan HR', ''],
@@ -18773,9 +19071,14 @@ function downloadAppHtml() {
     if(page==='reimbursementRequest'){
       return isDesktopHybrid()&&(hasHelper?(window.rhCanRoleDo(rules,eff,'selfService','reimbursement')&&window.rhCanRoleDo(rules,eff,'desktopMenus','reimbursementRequest')):true);
     }
+    if(page==='reimbursementRecap'){
+      if(hasHelper&&!window.rhCanRoleDo(rules,eff,'desktopMenus','reimbursementRecap'))return false;
+      return isDesktopAdmin()||isDesktopApprover()||eff==='APPROVER';
+    }
     var adminMenus=['emp','pfile','incentive-employee','incentive-audit','incentive-settings','loc','log','settings'];
     if(isSettingsSub||adminMenus.indexOf(page)>=0){
       if(hasHelper&&!window.rhCanRoleDo(rules,eff,'adminAccess','viewAdminMenus'))return false;
+      if(page==='incentive-settings'&&hasHelper&&!window.rhCanRoleDo(rules,eff,'desktopMenus','incentive-settings'))return false;
     }
     if(page==='my-approvals'){
       if(hasHelper&&!window.rhCanRoleDo(rules,eff,'desktopMenus','my-approvals'))return false;
@@ -18866,7 +19169,7 @@ function downloadAppHtml() {
     }
   }
 
-  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'announcement', 'roleaccess', 'timeoffattach', 'attset', 'calendar', 'manage', 'users', 'lap', 'dbmigration'];
+  var SETTINGS_SUBPAGES = ['rules', 'delegation', 'announcement', 'roleaccess', 'timeoffattach', 'attset', 'calendar', 'manage', 'users', 'lap', 'incentive-settings', 'dbmigration'];
   function updateTopDashDecor(isDashActive) {
     var topBar = document.querySelector('#rhDesk .rk-top');
     var decor = document.getElementById('rkTopDashDecor');
@@ -18963,6 +19266,7 @@ function downloadAppHtml() {
       lap: ['Laporan HR', ''],
       manage: ['Manajemen Data', ''],
       reimbursementRequest: ['Pengajuan Reimbursement', ''],
+      reimbursementRecap: ['Rekap Reimbursement', ''],
       dbmigration: ['Migrasi & Backup DB', ''],
     };
     var heading = headerTitles[p] || null;
@@ -19003,6 +19307,7 @@ function downloadAppHtml() {
       if (p === 'dbmigration') renderDbMigrationPage();
     }
     if (p === 'reimbursementRequest') renderDesktopReimbursementRequest();
+    if (p === 'reimbursementRecap') renderReimbursementRecapPage();
     if (p === 'timeoffRequest') renderTimeOffRequestPage(timeOffRequestGroup);
     updateDesktopLimitedOverlay();
     /* Buka otomatis grup sidebar yang memuat halaman aktif (pola HRMSMBM) */
@@ -19111,6 +19416,13 @@ function downloadAppHtml() {
         badge: 'Role & PIN',
         tone: 'emerald',
         icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>'
+      },
+      {
+        p: 'incentive-settings',
+        title: 'Setting Insentif',
+        badge: 'Penandatangan · Formula · Pengecualian',
+        tone: 'emerald',
+        icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.1-.1a1.7 1.7 0 0 0-1.8.5l-.1.1h-3.4l-.1-.1a1.7 1.7 0 0 0-1.8-.5l-.1.1L9 17l.1-.1a1.7 1.7 0 0 0 .3-1.9l-.1-.1v-3.4l.1-.1a1.7 1.7 0 0 0-.3-1.9L9 9.4l1.7-2.9.1.1a1.7 1.7 0 0 0 1.8-.5l.1-.1h3.4l.1.1a1.7 1.7 0 0 0 1.8.5l.1-.1 1.7 2.9-.1.1a1.7 1.7 0 0 0-.3 1.9l.1.1v3.4z"/></svg>'
       },
       {
         p: 'lap',
@@ -19974,6 +20286,10 @@ function downloadAppHtml() {
             var res = await window.rhWorkRules.save(baseRules);
             delegationUI.draft = cloneRules(res.rules);
             workRulesUI.draft = cloneRules(res.rules);
+            if (typeof window.rhWorkRules === 'object' && window.rhWorkRules) {
+              try { if (typeof rhApplyWorkRulesToRuntime === 'function') rhApplyWorkRulesToRuntime(res.rules); } catch (er) {}
+            }
+            if (typeof refreshBadge === 'function') refreshBadge().catch(function () {});
             rkToast(res.remoteSynced ? 'Delegasi approval tersimpan ke server.' : 'Tersimpan lokal saja — gagal sinkron ke server.');
           } catch (e) {
             rkToast('Gagal menyimpan delegasi: ' + (e && e.message || e));
@@ -20159,10 +20475,11 @@ function downloadAppHtml() {
           ['cuti', 'Rekap Time Off'],
           ['rekap', 'Laporan Absensi'],
           ['reimbursementRequest', 'Pengajuan Reimbursement'],
+          ['reimbursementRecap', 'Rekap Reimbursement'],
           ['timeoffRequest', 'Pengajuan Time Off'],
           ['incentive-employee', 'Rekap Insentif'],
           ['incentive-audit', 'Audit Insentif'],
-          ['incentive-settings', 'Setting Insentif'],
+          ['incentive-settings', 'Setting Insentif (dalam Settings)'],
           ['my-approvals', 'Menunggu Persetujuan'],
           ['loc', 'Lokasi Kantor'],
           ['log', 'Log Aktivitas'],
@@ -21443,6 +21760,30 @@ function downloadAppHtml() {
       return dashCache.panels;
     });
   }
+  function reconcileDashAbsentStat() {
+    var today = typeof attMonLocalISO === 'function' ? attMonLocalISO(new Date()) : new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    var panels = dashCache && dashCache.panels;
+    var absentArr = (panels && dashCache.panelsDate === today && Array.isArray(panels.absent_today)) ? panels.absent_today : null;
+    if (absentArr) {
+      var panelAbsentCount = absentArr.length;
+      setDashStat('rkDashStatTidakHadir', panelAbsentCount);
+      if (dashCache.todayTotal != null && dashCache.todayHadir != null && dashCache.todayExplicitAbsent == null) {
+        dashCache.todayTidakHadir = panelAbsentCount;
+      }
+      return panelAbsentCount;
+    }
+    if (dashCache.todayTidakHadir != null && isFinite(Number(dashCache.todayTidakHadir))) {
+      setDashStat('rkDashStatTidakHadir', Number(dashCache.todayTidakHadir));
+      return Number(dashCache.todayTidakHadir);
+    }
+    if (dashCache.todayTotal != null && dashCache.todayHadir != null) {
+      var diff = Math.max(dashCache.todayTotal - dashCache.todayHadir, 0);
+      setDashStat('rkDashStatTidakHadir', diff);
+      return diff;
+    }
+    return null;
+  }
+
   function paintDashboardPanels() {
     var host=document.getElementById('rkDashboardPanels'); if(!host)return;
     var d=dashCache.panels||{}, hybrid=d.hybrid_expense||{}, dl=d.outside_incentive||{}, absent=Array.isArray(d.absent_today)?d.absent_today:[];
@@ -21480,6 +21821,7 @@ function downloadAppHtml() {
       '<section class="rk-card rk-dash-panel rk-dash-panel--outside rk-dash-animate"><div class="rk-dash-panel-head"><span class="rk-dash-panel-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></span><div><h3>Insentif Dinas Luar</h3><span class="rk-dash-panel-sub">Distribusi per zona</span></div></div><div class="rk-dash-panel-rows">'+[['Area 1',dl.area_1],['Area 2',dl.area_2],['Area 3',dl.area_3],['Area 4',dl.area_4],['Area Lain',dl.area_lain]].map(function(x){return '<div class="rk-dash-panel-line"><span>'+x[0]+'</span><b>'+escH(dashboardMoney(x[1]))+'</b></div>';}).join('')+'</div><div class="rk-dash-panel-total"><span>Akumulasi Insentif</span><b>'+escH(dashboardMoney(dlTotal))+'</b></div><small>Periode insentif berjalan</small></section>'+
       '<section class="rk-card rk-dash-panel rk-dash-panel--absent rk-dash-animate"><div class="rk-dash-panel-head"><span class="rk-dash-panel-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span><div><h3>Karyawan Absen Hari Ini</h3><span class="rk-dash-panel-sub">Pemantauan harian</span></div><span class="rk-dash-count">'+absent.length+'</span></div>'+(absent.length?'<div class="rk-dash-absent-list">'+absent.map(function(x){return '<div class="rk-dash-absent-row"><span>'+escH(x.nama||x.employee_id||'—')+'</span><b>'+escH(absentCode(x) || 'Belum Absen')+'</b></div>';}).join('')+'</div>':'<div class="rk-dash-absent-empty">Seluruh karyawan terjadwal telah melakukan Clock In.</div>')+'<small>Hari ini · '+escH(todayLabel)+'</small></section>' +
       cpPanelHtml;
+    reconcileDashAbsentStat();
   }
 
   function setDashStat(id, value) {
@@ -21502,13 +21844,14 @@ function downloadAppHtml() {
   function fillDashToday(force) {
     if (!force && dashCache.todayAt && (Date.now() - dashCache.todayAt) < 120000 && dashCache.todayTotal != null && dashCache.todayHadir != null) {
       setDashStat('rkDashStatHadir', dashCache.todayHadir);
-      setDashStat('rkDashStatTidakHadir', Math.max(dashCache.todayTotal - dashCache.todayHadir, 0));
+      reconcileDashAbsentStat();
       return;
     }
     rpcOptional('hr_attendance_today', { p_date: null }).then(function (r) {
       if (r && r.ok !== false && (r.total != null || Array.isArray(r.list))) {
         var total = Number(r.total != null ? r.total : (r.list || []).length);
         var hadir = Number(r.hadir != null ? r.hadir : (r.list || []).filter(function (x) { return x.status === 'HADIR' || x.status === 'BELUM_PULANG'; }).length);
+        var explicitAbsent = r.tidak_hadir != null && isFinite(Number(r.tidak_hadir)) ? Math.max(0, Number(r.tidak_hadir)) : null;
         if (!isFinite(total) || !isFinite(hadir)) {
           setDashStat('rkDashStatHadir', '—');
           setDashStat('rkDashStatTidakHadir', '—');
@@ -21517,16 +21860,26 @@ function downloadAppHtml() {
         dashCache.todayAt = Date.now();
         dashCache.todayTotal = total;
         dashCache.todayHadir = hadir;
+        dashCache.todayExplicitAbsent = explicitAbsent;
+        dashCache.todayTidakHadir = explicitAbsent !== null ? explicitAbsent : Math.max(total - hadir, 0);
         setDashStat('rkDashStatHadir', hadir);
-        setDashStat('rkDashStatTidakHadir', Math.max(total - hadir, 0));
+        reconcileDashAbsentStat();
       } else {
         setDashStat('rkDashStatHadir', '—');
-        setDashStat('rkDashStatTidakHadir', '—');
+        if (dashCache && dashCache.panels && Array.isArray(dashCache.panels.absent_today)) {
+          reconcileDashAbsentStat();
+        } else {
+          setDashStat('rkDashStatTidakHadir', '—');
+        }
         if (window.__RH_OPTIONAL_RPC_LAST_ERROR) console.warn('[ReHolz] Ringkasan kehadiran belum tersedia:', window.__RH_OPTIONAL_RPC_LAST_ERROR);
       }
     }).catch(function (e) {
       setDashStat('rkDashStatHadir', '—');
-      setDashStat('rkDashStatTidakHadir', '—');
+      if (dashCache && dashCache.panels && Array.isArray(dashCache.panels.absent_today)) {
+        reconcileDashAbsentStat();
+      } else {
+        setDashStat('rkDashStatTidakHadir', '—');
+      }
       console.warn('[ReHolz] Ringkasan kehadiran gagal dimuat:', e && e.message || e);
     });
   }
@@ -24399,7 +24752,9 @@ function renderMyApprovalsPage(){
       rkToast(r.message||(cancelState.isCancelPending?(action==='APPROVE'?'Pembatalan Reimbursement disetujui.':'Pembatalan Reimbursement ditolak.'):(action==='APPROVE'?'Reimbursement disetujui.':'Reimbursement ditolak.')));
       if(shade)shade.classList.remove('on');
       aprCache.at=0;RH_NOTIF_STATE.mobileAt=0;RH_NOTIF_STATE.desktopAt=0;
-      return Promise.all([renderMyApprovalsPage(),refreshBadge().catch(function(){return null;}),renderDeskNotifications(true).catch(function(){return null;})]);
+      var tasks=[renderMyApprovalsPage(),refreshBadge().catch(function(){return null;}),renderDeskNotifications(true).catch(function(){return null;})];
+      if(cur==='reimbursementRecap'&&typeof loadReimbursementRecap==='function')tasks.push(loadReimbursementRecap(true).catch(function(){return null;}));
+      return Promise.all(tasks);
     }).catch(async function(e){
       var confirmed=false;
       if(!cancelState.isCancelPending){
@@ -24411,7 +24766,9 @@ function renderMyApprovalsPage(){
         rkToast('Keputusan terverifikasi tersimpan di server. Antrean disegarkan.');
         if(shade)shade.classList.remove('on');
         aprCache.at=0;RH_NOTIF_STATE.mobileAt=0;RH_NOTIF_STATE.desktopAt=0;
-        return Promise.all([renderMyApprovalsPage(),refreshBadge().catch(function(){return null;})]);
+        var tasks2=[renderMyApprovalsPage(),refreshBadge().catch(function(){return null;})];
+        if(cur==='reimbursementRecap'&&typeof loadReimbursementRecap==='function')tasks2.push(loadReimbursementRecap(true).catch(function(){return null;}));
+        return Promise.all(tasks2);
       }
       if(shade)Array.prototype.forEach.call(shade.querySelectorAll('[data-reim-detail-action]'),function(btn){btn.disabled=false;btn.textContent=btn.dataset.originalLabel||(btn.getAttribute('data-reim-detail-action')==='APPROVE'?'Setujui':'Tolak');});
       rkToast((e&&e.message||'Keputusan Reimbursement gagal disimpan.')+' Status belum dapat dipastikan sebagai keputusan Anda. Muat ulang antrean sebelum mencoba lagi.');
@@ -26587,7 +26944,7 @@ function renderMyApprovalsPage(){
       'AREA 4':{SS:115385,SM:134615,PM:200000},
       'AREA LAIN':{MGR:150000,STAFF:100000}
     },
-    eligibility:{meal_requires_on_time:true,meal_exclude_outside:true,transport_exclude_outside:true,phone_include_outside:true,outside_accept_either_event:true,outside_requires_clock_in:false,outside_ignore_late_early:true,standby_as_outside:true,piket_paid:true},
+    eligibility:{meal_requires_on_time:true,meal_exclude_outside:true,meal_saturday_only_field_leads:true,transport_exclude_outside:true,phone_include_outside:true,outside_accept_either_event:true,outside_requires_clock_in:false,outside_ignore_late_early:true,standby_as_outside:true,piket_paid:true},
     piket_hourly_rate:15000,piket_min_hours:4,piket_max_hours:8,piket_rounding:'FLOOR_HOUR',
     extra_transport_pm_pasuruan:null,
     extras:{family_trip:null,extra_transport:null,underpayment_last_month:null}
@@ -26792,7 +27149,7 @@ function renderMyApprovalsPage(){
     var piketRate=n('rkFormulaPiketRate',INCENTIVE_DEFAULTS.piket_hourly_rate||15000);
     var piketMin=n('rkFormulaPiketMinHours',INCENTIVE_DEFAULTS.piket_min_hours||4);
     var piketMax=n('rkFormulaPiketMaxHours',INCENTIVE_DEFAULTS.piket_max_hours||8);
-    var config={meal_other:n('rkFormulaMealOther',INCENTIVE_DEFAULTS.meal_other),meal_ob:n('rkFormulaMealOb',INCENTIVE_DEFAULTS.meal_ob),transport_daily:n('rkFormulaTransportDaily',INCENTIVE_DEFAULTS.transport_daily),transport_cap:n('rkFormulaTransportCap',INCENTIVE_DEFAULTS.transport_cap),transport_threshold:n('rkFormulaTransportThreshold',INCENTIVE_DEFAULTS.transport_threshold),phone_daily:n('rkFormulaPhoneDaily',INCENTIVE_DEFAULTS.phone_daily),phone_cap:n('rkFormulaPhoneCap',INCENTIVE_DEFAULTS.phone_cap),phone_threshold:n('rkFormulaPhoneThreshold',INCENTIVE_DEFAULTS.phone_threshold),piket_hourly_rate:piketRate,piket_min_hours:piketMin,piket_max_hours:Math.max(piketMin,piketMax),piket_rounding:'FLOOR_HOUR',eligibility:{meal_requires_on_time:!!(document.getElementById('rkFormulaMealOnTime')||{}).checked,meal_exclude_outside:!!(document.getElementById('rkFormulaMealExcludeOutside')||{}).checked,transport_exclude_outside:!!(document.getElementById('rkFormulaTransportExcludeOutside')||{}).checked,phone_include_outside:!!(document.getElementById('rkFormulaPhoneIncludeOutside')||{}).checked,outside_accept_either_event:!!document.getElementById('rkFormulaOutsideEitherEvent')&&document.getElementById('rkFormulaOutsideEitherEvent').checked,outside_requires_clock_in:false,outside_ignore_late_early:!!(document.getElementById('rkFormulaOutsideIgnoreLate')||{}).checked,standby_as_outside:!!document.getElementById('rkFormulaStandbyPaid')&&document.getElementById('rkFormulaStandbyPaid').checked,piket_paid:!!(document.getElementById('rkFormulaPiketPaid')||{}).checked},outside_rates:{}};
+    var config={meal_other:n('rkFormulaMealOther',INCENTIVE_DEFAULTS.meal_other),meal_ob:n('rkFormulaMealOb',INCENTIVE_DEFAULTS.meal_ob),transport_daily:n('rkFormulaTransportDaily',INCENTIVE_DEFAULTS.transport_daily),transport_cap:n('rkFormulaTransportCap',INCENTIVE_DEFAULTS.transport_cap),transport_threshold:n('rkFormulaTransportThreshold',INCENTIVE_DEFAULTS.transport_threshold),phone_daily:n('rkFormulaPhoneDaily',INCENTIVE_DEFAULTS.phone_daily),phone_cap:n('rkFormulaPhoneCap',INCENTIVE_DEFAULTS.phone_cap),phone_threshold:n('rkFormulaPhoneThreshold',INCENTIVE_DEFAULTS.phone_threshold),piket_hourly_rate:piketRate,piket_min_hours:piketMin,piket_max_hours:Math.max(piketMin,piketMax),piket_rounding:'FLOOR_HOUR',eligibility:{meal_requires_on_time:!!(document.getElementById('rkFormulaMealOnTime')||{}).checked,meal_exclude_outside:!!(document.getElementById('rkFormulaMealExcludeOutside')||{}).checked,meal_saturday_only_field_leads:!!(document.getElementById('rkFormulaMealSatFieldLeads')||{}).checked,transport_exclude_outside:!!(document.getElementById('rkFormulaTransportExcludeOutside')||{}).checked,phone_include_outside:!!(document.getElementById('rkFormulaPhoneIncludeOutside')||{}).checked,outside_accept_either_event:!!document.getElementById('rkFormulaOutsideEitherEvent')&&document.getElementById('rkFormulaOutsideEitherEvent').checked,outside_requires_clock_in:false,outside_ignore_late_early:!!(document.getElementById('rkFormulaOutsideIgnoreLate')||{}).checked,standby_as_outside:!!document.getElementById('rkFormulaStandbyPaid')&&document.getElementById('rkFormulaStandbyPaid').checked,piket_paid:!!(document.getElementById('rkFormulaPiketPaid')||{}).checked},outside_rates:{}};
     var savedRates=(incentiveUI.formula&&incentiveUI.formula.outside_rates)||{};
     ['AREA 1','AREA 2','AREA 3','AREA 4','AREA LAIN'].forEach(function(area,idx){
       var areaRates=Object.assign({},savedRates[area]||INCENTIVE_DEFAULTS.outside_rates[area]||{});
@@ -26895,8 +27252,8 @@ function renderIncentiveFormulaPage(){
     var jobMatrixHtml='<section class="rk-card rk-formula-card rk-formula-section" id="rkFormulaSecMatrix"><div class="rk-formula-card-head"><div><h3>Matriks Hak Komponen per Jobcode &amp; Area</h3></div><span class="rk-formula-tag">Sinkron Rumus</span></div>'+
       '<div class="rk-table-search-bar"><input type="search" id="rkFormulaMatrixSearch" class="rk-in rk-table-search-in" placeholder="Cari jobcode, lokasi, hak komponen…"></div>'+
       '<div class="rk-table-wrap"><table class="rk-formula-matrix-table"><thead><tr><th>Kelompok Jobcode / Lokasi</th><th>Uang Makan</th><th>Transport</th><th>Pulsa</th><th>Dinas Luar / Piket</th><th>Jam Kerja</th></tr></thead><tbody>'+
-      '<tr><td><b>STAFF / MGR / SS / SM / PM</b> · Kantor &amp; Area Sekitar</td><td><span class="rk-formula-badge-yes">Ya (Ontime)</span></td><td><span class="rk-formula-badge-yes">Ya (Cap ≥ Ambang)</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-cond">Sesuai Tarif Area</span></td><td>Sesuai Jadwal Shift</td></tr>'+
-      '<tr><td><b>OB</b> · Kantor &amp; Area Sekitar</td><td><span class="rk-formula-badge-yes">Ya (Tarif OB, Ontime)</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-cond">Sesuai Tarif Area</span></td><td>Sesuai Jadwal Shift</td></tr>'+
+      '<tr><td><b>STAFF / MGR / SS / SM / PM</b> · Kantor &amp; Area Sekitar</td><td><span class="rk-formula-badge-yes">Ya (Ontime; Sabtu: khusus SS/SM/PM)</span></td><td><span class="rk-formula-badge-yes">Ya (Cap ≥ Ambang)</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-cond">Sesuai Tarif Area</span></td><td>Sesuai Jadwal Shift</td></tr>'+
+      '<tr><td><b>OB</b> · Kantor &amp; Area Sekitar</td><td><span class="rk-formula-badge-yes">Ya (Tarif OB, Sen–Jum Ontime)</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-cond">Sesuai Tarif Area</span></td><td>Sesuai Jadwal Shift</td></tr>'+
       '<tr><td><b>HYBRID / WFA</b> · Semua Lokasi Kerja</td><td><span class="rk-formula-badge-no">Tidak (Rp 0)</span></td><td><span class="rk-formula-badge-no">Tidak (Rp 0)</span></td><td><span class="rk-formula-badge-yes">Ya</span></td><td><span class="rk-formula-badge-cond">Jika Tarif Diisi</span></td><td><span class="rk-formula-badge-yes">Fleksibel</span></td></tr>'+
       '<tr><td><b>Area Sekitar</b> · Presensi Valid (H)</td><td><span class="rk-formula-badge-yes">Disamakan Kantor</span></td><td><span class="rk-formula-badge-yes">Disamakan Kantor</span></td><td><span class="rk-formula-badge-yes">Disamakan Kantor</span></td><td><span class="rk-formula-badge-no">Bukan Dinas Luar</span></td><td>Ikut Aturan Jobcode</td></tr>'+
       '</tbody></table></div></section>';
@@ -26904,8 +27261,8 @@ function renderIncentiveFormulaPage(){
     var subsidiHtml='<section class="rk-card rk-formula-card rk-formula-section" id="rkFormulaSecSubsidi"><div class="rk-formula-card-head"><div><h3>Tabel Parameter Subsidi &amp; Piket</h3></div><span class="rk-formula-tag">Editable</span></div>'+
       '<div class="rk-table-search-bar"><input type="search" id="rkFormulaSubsidiSearch" class="rk-in rk-table-search-in" placeholder="Cari komponen, aturan trigger…"></div>'+
       '<div class="rk-table-wrap"><table class="rk-formula-matrix-table"><thead><tr><th>Komponen</th><th>Parameter / Nilai Aktif</th><th>Ambang / Batas</th><th>Aturan Trigger</th></tr></thead><tbody>'+
-      '<tr><td><b>Uang Makan Non-OB</b></td><td><input class="rk-in" id="rkFormulaMealOther" type="number" min="0" step="500" value="'+escH(d.meal_other)+'" '+dis+'></td><td>Per hari layak</td><td>Kode H · EARLY / ON_TIME (Non-HYBRID/WFA)</td></tr>'+
-      '<tr><td><b>Uang Makan OB</b></td><td><input class="rk-in" id="rkFormulaMealOb" type="number" min="0" step="500" value="'+escH(d.meal_ob)+'" '+dis+'></td><td>Per hari layak</td><td>Jobcode OB · Kode H · EARLY / ON_TIME</td></tr>'+
+      '<tr><td><b>Uang Makan Non-OB</b></td><td><input class="rk-in" id="rkFormulaMealOther" type="number" min="0" step="500" value="'+escH(d.meal_other)+'" '+dis+'></td><td>Per hari layak</td><td>Kode H · EARLY / ON_TIME (Non-HYBRID/WFA; Sabtu khusus SS/SM/PM)</td></tr>'+
+      '<tr><td><b>Uang Makan OB</b></td><td><input class="rk-in" id="rkFormulaMealOb" type="number" min="0" step="500" value="'+escH(d.meal_ob)+'" '+dis+'></td><td>Per hari layak</td><td>Jobcode OB · Kode H · EARLY / ON_TIME (Senin–Jumat)</td></tr>'+
       '<tr><td><b>Subsidi Transport</b></td><td><input class="rk-in" id="rkFormulaTransportDaily" type="number" min="0" step="100" value="'+escH(d.transport_daily)+'" '+dis+'></td><td>Cap <input class="rk-in" style="width:120px;display:inline-block" id="rkFormulaTransportCap" type="number" min="0" step="1000" value="'+escH(d.transport_cap)+'" '+dis+'> ≥ <input class="rk-in" style="width:68px;display:inline-block" id="rkFormulaTransportThreshold" type="number" min="1" step="1" value="'+escH(d.transport_threshold)+'" '+dis+'> hr</td><td>Kode H Kantor/Area Sekitar (Non-HYBRID/WFA)</td></tr>'+
       '<tr><td><b>Subsidi Pulsa</b></td><td><input class="rk-in" id="rkFormulaPhoneDaily" type="number" min="0" step="100" value="'+escH(d.phone_daily)+'" '+dis+'></td><td>Cap <input class="rk-in" style="width:120px;display:inline-block" id="rkFormulaPhoneCap" type="number" min="0" step="1000" value="'+escH(d.phone_cap)+'" '+dis+'> ≥ <input class="rk-in" style="width:68px;display:inline-block" id="rkFormulaPhoneThreshold" type="number" min="1" step="1" value="'+escH(d.phone_threshold)+'" '+dis+'> hr</td><td>Hadir (H) + Dinas Luar (DL)</td></tr>'+
       '<tr><td><b>Uang Piket (Hari Libur)</b></td><td><input class="rk-in" id="rkFormulaPiketRate" type="number" min="0" step="1000" value="'+escH(d.piket_hourly_rate||15000)+'" '+dis+'> / jam</td><td>Min <input class="rk-in" style="width:62px;display:inline-block" id="rkFormulaPiketMinHours" type="number" min="1" step="1" value="'+escH(d.piket_min_hours||4)+'" '+dis+'> j · Max <input class="rk-in" style="width:62px;display:inline-block" id="rkFormulaPiketMaxHours" type="number" min="1" step="1" value="'+escH(d.piket_max_hours||8)+'" '+dis+'> j</td><td>Pembulatan ke bawah per 1 jam (P..PL)</td></tr>'+
@@ -26914,6 +27271,7 @@ function renderIncentiveFormulaPage(){
     var rulesHtml='<section class="rk-card rk-formula-card rk-formula-section" id="rkFormulaSecRules"><div class="rk-formula-card-head"><div><h3>Aturan Kelayakan &amp; Persetujuan</h3></div><span class="rk-formula-tag">Logic Gates</span></div><div class="rk-formula-check-list">'+
       formulaCheckbox('rkFormulaMealOnTime','Uang makan hanya dihitung saat EARLY atau ON_TIME',true)+
       formulaCheckbox('rkFormulaMealExcludeOutside','Uang makan tidak dihitung saat Dinas Luar (Area 1–4 / Area Lain)',true)+
+      formulaCheckbox('rkFormulaMealSatFieldLeads','Hari Sabtu (setengah hari): uang makan hanya untuk kode jabatan SS, SM, PM',true)+
       formulaCheckbox('rkFormulaTransportExcludeOutside','Transport tidak dihitung saat Dinas Luar (Area 1–4 / Area Lain)',true)+
       formulaCheckbox('rkFormulaPhoneIncludeOutside','Subsidi pulsa tetap dihitung saat Dinas Luar',true)+
       formulaCheckbox('rkFormulaOutsideEitherEvent','Dinas Luar terhitung jika Clock In atau Clock Out berstatus DISETUJUI',true)+
@@ -26955,7 +27313,7 @@ function renderIncentiveFormulaPage(){
         if(target){target.classList.add('highlight');try{target.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}}
       });
     });
-    ['rkFormulaMealOnTime','rkFormulaMealExcludeOutside','rkFormulaTransportExcludeOutside','rkFormulaPhoneIncludeOutside','rkFormulaOutsideEitherEvent','rkFormulaOutsideIgnoreLate','rkFormulaStandbyPaid','rkFormulaPiketPaid'].forEach(function(id){var x=document.getElementById(id);if(x){x.disabled=!canWrite;}});
+    ['rkFormulaMealOnTime','rkFormulaMealExcludeOutside','rkFormulaMealSatFieldLeads','rkFormulaTransportExcludeOutside','rkFormulaPhoneIncludeOutside','rkFormulaOutsideEitherEvent','rkFormulaOutsideIgnoreLate','rkFormulaStandbyPaid','rkFormulaPiketPaid'].forEach(function(id){var x=document.getElementById(id);if(x){x.disabled=!canWrite;}});
     Array.prototype.forEach.call(el.querySelectorAll('input:not(.rk-table-search-in)'),function(inp){
       var mark=function(){incentiveUI.formulaDirty=true;updateFormulaN8nNodes();var note=document.getElementById('rkFormulaNote');if(note)note.textContent='Perubahan belum disimpan.';};
       inp.addEventListener('input',mark);inp.addEventListener('change',mark);
@@ -26974,7 +27332,7 @@ function renderIncentiveFormulaPage(){
     set('rkFormulaPiketMaxHours',d.piket_max_hours!=null?d.piket_max_hours:8);
     var extraEl=document.getElementById('rkFormulaExtraTransportPmPasuruan');if(extraEl){var ev=d.extra_transport_pm_pasuruan!=null?d.extra_transport_pm_pasuruan:(d.extras&&d.extras.extra_transport!=null?d.extras.extra_transport:'');extraEl.value=ev==null?'':String(ev);}
     var famEl=document.getElementById('rkFormulaFamilyTrip');if(famEl){var fv=d.family_trip_amount!=null?d.family_trip_amount:(d.extras&&d.extras.family_trip!=null?d.extras.family_trip:'');famEl.value=fv==null?'':String(fv);}
-    var elg=Object.assign({},INCENTIVE_DEFAULTS.eligibility,cfg.eligibility||{});function setCheck(id,v){var e=document.getElementById(id);if(e)e.checked=!!v;}setCheck('rkFormulaMealOnTime',elg.meal_requires_on_time);setCheck('rkFormulaMealExcludeOutside',elg.meal_exclude_outside);setCheck('rkFormulaTransportExcludeOutside',elg.transport_exclude_outside);setCheck('rkFormulaPhoneIncludeOutside',elg.phone_include_outside);setCheck('rkFormulaOutsideEitherEvent',elg.outside_accept_either_event!==false && elg.outside_requires_clock_in!==true);setCheck('rkFormulaOutsideIgnoreLate',elg.outside_ignore_late_early);setCheck('rkFormulaStandbyPaid',elg.standby_as_outside);setCheck('rkFormulaPiketPaid',elg.piket_paid);
+    var elg=Object.assign({},INCENTIVE_DEFAULTS.eligibility,cfg.eligibility||{});function setCheck(id,v){var e=document.getElementById(id);if(e)e.checked=!!v;}setCheck('rkFormulaMealOnTime',elg.meal_requires_on_time);setCheck('rkFormulaMealExcludeOutside',elg.meal_exclude_outside);setCheck('rkFormulaMealSatFieldLeads',elg.meal_saturday_only_field_leads!==false);setCheck('rkFormulaTransportExcludeOutside',elg.transport_exclude_outside);setCheck('rkFormulaPhoneIncludeOutside',elg.phone_include_outside);setCheck('rkFormulaOutsideEitherEvent',elg.outside_accept_either_event!==false && elg.outside_requires_clock_in!==true);setCheck('rkFormulaOutsideIgnoreLate',elg.outside_ignore_late_early);setCheck('rkFormulaStandbyPaid',elg.standby_as_outside);setCheck('rkFormulaPiketPaid',elg.piket_paid);
     ['AREA 1','AREA 2','AREA 3','AREA 4','AREA LAIN'].forEach(function(area,idx){INCENTIVE_OUTSIDE_JOB_CODES.forEach(function(role){set('rkFormulaArea'+(idx+1)+role,(outside[area]||{})[role]);});});
     updateFormulaN8nNodes();
   }
@@ -27169,14 +27527,47 @@ function renderIncentiveFormulaPage(){
   function titleCasePrintName(value){
     return String(value||'').toLocaleLowerCase('id-ID').replace(/(^|[\s'-])([a-zà-ÿ])/g,function(_,sep,ch){return sep+ch.toLocaleUpperCase('id-ID');});
   }
+  var INCENTIVE_EXCLUSION_COMPONENTS = [
+    { key: 'ALL', label: 'Semua Komponen (Penuh)' },
+    { key: 'MEAL', label: 'Uang Makan' },
+    { key: 'TRANSPORT', label: 'Transport' },
+    { key: 'PHONE', label: 'Pulsa' },
+    { key: 'OUTSIDE', label: 'Insentif Dinas Luar' },
+    { key: 'PIKET', label: 'Uang Piket' },
+    { key: 'FAMILY_TRIP', label: 'Kompensasi Pulang' },
+    { key: 'EXTRA_TRANSPORT', label: 'Ekstra Transport' },
+    { key: 'REIMBURSEMENT', label: 'Reimbursement' }
+  ];
+  function incentiveExclusionComponentLabel(key) {
+    var k = String(key || '').trim().toUpperCase();
+    var found = INCENTIVE_EXCLUSION_COMPONENTS.find(function (c) { return c.key === k; });
+    return found ? found.label : k;
+  }
+  function incentiveParseExcludedComponents(row) {
+    if (!row) return [];
+    var raw = row.excluded_components || row.excludedComponents || row.components || [];
+    var list = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : []);
+    var out = [];
+    list.forEach(function (k) {
+      var u = String(k || '').trim().toUpperCase();
+      if (u && out.indexOf(u) < 0) out.push(u);
+    });
+    if (!out.length && row.is_excluded !== false) out.push('ALL');
+    return out;
+  }
   function incentiveExclusionEmployeeOptions(selected) {
-    var excluded = Object.create(null);
-    (incentiveUI.exclusions || []).forEach(function (x) { excluded[String(x.employee_id || x.nik || '')] = true; });
-    var rows = empCurrentList().map(empNormalize).filter(function (x) { return x.nik && !excluded[String(x.nik)]; })
+    var excludedMap = Object.create(null);
+    (incentiveUI.exclusions || []).forEach(function (x) {
+      var id = String(x.employee_id || x.nik || '');
+      if (id) excludedMap[id] = incentiveParseExcludedComponents(x);
+    });
+    var rows = empCurrentList().map(empNormalize).filter(function (x) { return x.nik; })
       .sort(function (a, b) { return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' }); });
     var html = '<option value="">Pilih karyawan...</option>';
     rows.forEach(function (x) {
-      html += '<option value="' + escH(x.nik) + '"' + (String(selected || '') === String(x.nik) ? ' selected' : '') + '>' + escH(x.nama) + ' (' + escH(x.nik) + ')</option>';
+      var comps = excludedMap[String(x.nik)];
+      var suffix = comps ? (comps.indexOf('ALL') >= 0 ? ' [Semua]' : ' [Sebagian: ' + comps.length + ']') : '';
+      html += '<option value="' + escH(x.nik) + '"' + (String(selected || '') === String(x.nik) ? ' selected' : '') + '>' + escH(x.nama) + ' (' + escH(x.nik) + ')' + escH(suffix) + '</option>';
     });
     return html;
   }
@@ -27188,7 +27579,7 @@ function renderIncentiveFormulaPage(){
     var rows = (incentiveUI.exclusions || []).slice().sort(function (a, b) {
       return String(a.nama || a.employee_id || '').localeCompare(String(b.nama || b.employee_id || ''), 'id', { sensitivity: 'base' });
     });
-    if (count) count.textContent = rows.length + ' karyawan dikecualikan';
+    if (count) count.textContent = rows.length + ' karyawan memiliki pengecualian';
     if (select) {
       var selected = select.value || '';
       select.innerHTML = incentiveExclusionEmployeeOptions(selected);
@@ -27199,13 +27590,19 @@ function renderIncentiveFormulaPage(){
       return;
     }
     if (!rows.length) {
-      box.innerHTML = '<div class="rk-empty">Belum ada karyawan yang dikecualikan.</div>';
+      box.innerHTML = '<div class="rk-empty">Belum ada karyawan yang dikecualikan. Semua komponen mengikuti aturan jabatan &amp; formula standar.</div>';
       return;
     }
-    box.innerHTML = '<div class="rk-table-wrap"><table class="rk-table"><thead><tr><th>Nama Karyawan</th><th>ID Karyawan</th><th>Cabang</th><th>Alasan</th><th>Aksi</th></tr></thead><tbody>' + rows.map(function (x) {
+    box.innerHTML = '<div class="rk-table-wrap"><table class="rk-table"><thead><tr><th>Nama Karyawan</th><th>ID Karyawan</th><th>Cabang</th><th>Komponen Dikecualikan</th><th>Alasan</th><th>Aksi</th></tr></thead><tbody>' + rows.map(function (x) {
       var id = String(x.employee_id || x.nik || '');
-      return '<tr><td><b>' + escH(x.nama || x.full_name || id) + '</b></td><td>' + escH(id) + '</td><td>' + escH(x.branch || '—') + '</td><td>' + escH(x.reason || x.alasan || '—') + '</td><td>' +
-        (canEditMasterData() ? '<button type="button" class="rk-mini primary" data-incentive-restore="' + escH(id) + '">Pulihkan</button>' : '<span class="rk-muted">Dikecualikan</span>') + '</td></tr>';
+      var comps = incentiveParseExcludedComponents(x);
+      var badges = comps.map(function (k) {
+        return '<span class="rk-pill ' + (k === 'ALL' ? 'bad' : 'warn') + '" style="margin:2px 4px 2px 0">' + escH(incentiveExclusionComponentLabel(k)) + '</span>';
+      }).join('');
+      return '<tr><td><b>' + escH(x.nama || x.full_name || id) + '</b></td><td>' + escH(id) + '</td><td>' + escH(x.branch || '—') + '</td><td>' + badges + '</td><td>' + escH(x.reason || x.alasan || '—') + '</td><td style="white-space:nowrap">' +
+        (canEditMasterData()
+          ? '<button type="button" class="rk-mini ghost" data-incentive-edit="' + escH(id) + '">Ubah</button> <button type="button" class="rk-mini primary" data-incentive-restore="' + escH(id) + '">Pulihkan</button>'
+          : '<span class="rk-muted">Dikecualikan</span>') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
     rhAttachTableSearch('rkIncExclusionSearch', function () { return box.querySelector('table.rk-table'); });
   }
@@ -27213,7 +27610,7 @@ function renderIncentiveFormulaPage(){
     var note = document.getElementById('rkIncExclusionNotice');
     if (incentiveUI.exclusionsLoading && !force) return Promise.resolve(null);
     incentiveUI.exclusionsLoading = true;
-    if (note) note.textContent = 'Memuat daftar pengecualian...';
+    if (note) { note.textContent = 'Memuat daftar pengecualian...'; note.style.display = ''; }
     return rpcOptional('hr_get_incentive_exclusions', {}).then(function (r) {
       if (!r || r.ok === false) {
         incentiveUI.exclusionsLoaded = false;
@@ -27239,25 +27636,62 @@ function renderIncentiveFormulaPage(){
       return null;
     }).finally(function () { incentiveUI.exclusionsLoading = false; });
   }
-  function setIncentiveEmployeeExclusion(employeeId, excluded, reason) {
+  function incentiveSelectedExclusionComponents() {
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('#rkp-incentive-exclusions [data-inc-excl-comp]'));
+    var selected = [];
+    boxes.forEach(function (cb) { if (cb.checked) selected.push(String(cb.getAttribute('data-inc-excl-comp') || '').toUpperCase()); });
+    if (selected.indexOf('ALL') >= 0) return ['ALL'];
+    return selected.filter(Boolean);
+  }
+  function incentiveApplyExclusionForm(employeeId) {
+    var select = document.getElementById('rkIncExclusionEmployee');
+    var reasonEl = document.getElementById('rkIncExclusionReason');
+    if (select && employeeId !== undefined) select.value = employeeId || '';
+    var id = select ? String(select.value || '').trim() : String(employeeId || '').trim();
+    var existing = (incentiveUI.exclusions || []).find(function (x) { return String(x.employee_id || x.nik || '') === id; });
+    var comps = existing ? incentiveParseExcludedComponents(existing) : [];
+    var isAll = comps.indexOf('ALL') >= 0;
+    Array.prototype.forEach.call(document.querySelectorAll('#rkp-incentive-exclusions [data-inc-excl-comp]'), function (cb) {
+      var k = String(cb.getAttribute('data-inc-excl-comp') || '').toUpperCase();
+      if (k === 'ALL') cb.checked = isAll;
+      else cb.checked = !isAll && comps.indexOf(k) >= 0;
+    });
+    if (reasonEl) reasonEl.value = (existing && (existing.reason || existing.alasan)) || '';
+  }
+  function setIncentiveEmployeeExclusion(employeeId, excluded, reason, components) {
     if (!canEditMasterData()) { rkToast('Akun ini tidak memiliki izin untuk mengubah pengecualian insentif.'); return Promise.resolve(null); }
     employeeId = String(employeeId || '').trim();
     if (!employeeId) { rkToast('Pilih karyawan terlebih dahulu.'); return Promise.resolve(null); }
     var target = signatoryEmployeeById(employeeId);
     var targetName = target ? target.nama : employeeId;
-    if (excluded && !confirm('Kecualikan ' + targetName + ' dari seluruh perhitungan dan rekap insentif?')) return Promise.resolve(null);
-    if (!excluded && !confirm('Pulihkan ' + targetName + ' ke perhitungan dan rekap insentif?')) return Promise.resolve(null);
-    var button = document.getElementById(excluded ? 'rkIncExclusionAdd' : 'rkIncExclusionList');
-    if (button && button.tagName === 'BUTTON') button.disabled = true;
+    var comps = Array.isArray(components) ? components.filter(Boolean) : [];
+    if (excluded && !comps.length) comps = ['ALL'];
+    var compSummary = comps.indexOf('ALL') >= 0 ? 'semua komponen insentif' : comps.map(incentiveExclusionComponentLabel).join(', ');
+    if (excluded && !confirm('Simpan pengecualian untuk ' + targetName + '?\nKomponen dikecualikan: ' + compSummary)) return Promise.resolve(null);
+    if (!excluded && !confirm('Pulihkan seluruh komponen insentif untuk ' + targetName + '?')) return Promise.resolve(null);
+    var button = document.getElementById('rkIncExclusionAdd');
+    if (button) button.disabled = true;
     var note = document.getElementById('rkIncExclusionNotice');
-    if (note) note.textContent = excluded ? 'Menyimpan pengecualian...' : 'Memulihkan karyawan...';
-    return rpcOptional('hr_set_incentive_employee_exclusion', {
+    if (note) { note.textContent = excluded ? 'Menyimpan pengecualian...' : 'Memulihkan karyawan...'; note.style.display = ''; }
+    var cleanReason = String(reason || '').trim() || null;
+    var payload4 = {
       p_employee_id: employeeId,
       p_is_excluded: !!excluded,
-      p_reason: null
+      p_reason: cleanReason,
+      p_excluded_components: excluded ? comps : []
+    };
+    return rpcOptional('hr_set_incentive_employee_exclusion', payload4).then(function (r) {
+      if ((!r || r.ok === false) && (!excluded || comps.indexOf('ALL') >= 0)) {
+        return rpcOptional('hr_set_incentive_employee_exclusion', {
+          p_employee_id: employeeId,
+          p_is_excluded: !!excluded,
+          p_reason: cleanReason
+        });
+      }
+      return r;
     }).then(function (r) {
       if (!r || r.ok === false) {
-        if (note) note.textContent = 'Perubahan belum dikonfirmasi backend. Pastikan patch SQL sudah dipasang dan hak akses Superadmin aktif.';
+        if (note) { note.textContent = 'Perubahan belum dikonfirmasi backend. Pastikan migrasi SQL terbaru sudah dipasang dan hak akses Superadmin aktif.'; note.style.display = ''; }
         rkToast('Pengecualian belum tersimpan.');
         return null;
       }
@@ -27265,39 +27699,70 @@ function renderIncentiveFormulaPage(){
       incentiveUI.employeeRecapParams = null;
       incentiveUI.recap = null;
       incentiveUI.total = null;
-      if (note) note.textContent = r.message || (excluded ? 'Karyawan dikecualikan dari rekap insentif.' : 'Karyawan dikembalikan ke rekap insentif.');
+      if (note) { note.textContent = r.message || (excluded ? 'Pengecualian komponen diperbarui.' : 'Karyawan dikembalikan ke rekap insentif.'); note.style.display = ''; }
       rkToast(r.message || 'Pengecualian diperbarui.');
-      return loadIncentiveExclusions(true);
+      return loadIncentiveExclusions(true).then(function (res) { incentiveApplyExclusionForm(''); return res; });
     }).catch(function (e) {
-      if (note) note.textContent = 'Gagal menyimpan perubahan: ' + (e && e.message || e);
+      if (note) { note.textContent = 'Gagal menyimpan perubahan: ' + (e && e.message || e); note.style.display = ''; }
       rkToast('Perubahan pengecualian gagal disimpan.');
       return null;
-    }).finally(function () { if (button && button.tagName === 'BUTTON') button.disabled = false; });
+    }).finally(function () { if (button) button.disabled = !canEditMasterData(); });
   }
   function renderIncentiveExclusionsPage() {
     var el = document.getElementById('rkp-incentive-exclusions');
     if (!el || el.dataset.built === '1') return;
     el.dataset.built = '1';
     var canWrite = canEditMasterData();
-    el.innerHTML = '<div class="rk-sig-intro"><h2>Pengecualian Insentif</h2></div>' +
-      '<section class="rk-card rk-sig-card"><div class="rk-sig-section-head"><div><h3>Tambah pengecualian</h3></div><span class="rk-sig-lock">' + (canWrite ? 'Mode Ubah' : 'Hanya lihat') + '</span></div>' +
+    var compChecks = INCENTIVE_EXCLUSION_COMPONENTS.map(function (c) {
+      return '<label class="rk-inc-excl-comp"><input type="checkbox" data-inc-excl-comp="' + escH(c.key) + '" ' + (canWrite ? '' : 'disabled') + '> <span>' + escH(c.label) + '</span></label>';
+    }).join('');
+    el.innerHTML = '<div class="rk-sig-intro"><h2>Pengecualian Insentif</h2><p class="rk-muted" style="margin:4px 0 0;font-size:12px">Atur pengecualian secara fleksibel per karyawan: seluruh insentif atau hanya komponen tertentu seperti Uang Makan, Transport, Pulsa, Dinas Luar, dan lainnya.</p></div>' +
+      '<section class="rk-card rk-sig-card"><div class="rk-sig-section-head"><div><h3>Atur pengecualian karyawan</h3></div><span class="rk-sig-lock">' + (canWrite ? 'Mode Ubah' : 'Hanya lihat') + '</span></div>' +
       '<div class="rk-incentive-exclusion-toolbar"><label>Nama karyawan<select class="rk-in" id="rkIncExclusionEmployee" ' + (canWrite ? '' : 'disabled') + '><option value="">Memuat karyawan...</option></select></label>' +
-      '<button type="button" class="rk-btn" id="rkIncExclusionAdd" ' + (canWrite ? '' : 'disabled') + '>Kecualikan</button></div></section>' +
+      '<label>Alasan / Catatan<input class="rk-in" id="rkIncExclusionReason" type="text" placeholder="Contoh: Bebas uang makan/transport sesuai kontrak" ' + (canWrite ? '' : 'disabled') + '></label></div>' +
+      '<div class="rk-inc-excl-comp-wrap"><div class="rk-inc-excl-comp-label">Komponen yang dikecualikan:</div><div class="rk-inc-excl-comp-grid">' + compChecks + '</div></div>' +
+      '<div class="rk-toolbar" style="margin:12px 0 0"><button type="button" class="rk-btn ghost" id="rkIncExclusionReset" ' + (canWrite ? '' : 'disabled') + '>Reset Pilihan</button><span style="flex:1"></span><button type="button" class="rk-btn" id="rkIncExclusionAdd" ' + (canWrite ? '' : 'disabled') + '>Simpan Pengecualian</button></div></section>' +
       '<section class="rk-card rk-sig-card"><div class="rk-sig-section-head"><div><h3>Daftar pengecualian aktif</h3></div><span class="rk-pill info" id="rkIncExclusionCount">—</span></div>' +
-      '<div class="rk-table-search-bar"><input type="search" id="rkIncExclusionSearch" class="rk-in rk-table-search-in" placeholder="Cari nama, ID karyawan, cabang, alasan…"></div>' +
+      '<div class="rk-table-search-bar"><input type="search" id="rkIncExclusionSearch" class="rk-in rk-table-search-in" placeholder="Cari nama, ID karyawan, cabang, komponen, alasan…"></div>' +
       '<div id="rkIncExclusionList" class="rk-incentive-exclusion-list"><div class="rk-loading">Memuat...</div></div></section>' +
       '<div class="rk-incentive-note" id="rkIncExclusionNotice" aria-live="polite" style="display:none"></div>';
     rhAttachTableSearch('rkIncExclusionSearch', function () { var bx = document.getElementById('rkIncExclusionList'); return bx ? bx.querySelector('table.rk-table') : null; });
+    var empSel = document.getElementById('rkIncExclusionEmployee');
+    if (empSel) empSel.addEventListener('change', function () { incentiveApplyExclusionForm(this.value); });
+    el.addEventListener('change', function (ev) {
+      var cb = ev.target && ev.target.closest && ev.target.closest('[data-inc-excl-comp]');
+      if (!cb) return;
+      var k = String(cb.getAttribute('data-inc-excl-comp') || '').toUpperCase();
+      if (k === 'ALL' && cb.checked) {
+        Array.prototype.forEach.call(el.querySelectorAll('[data-inc-excl-comp]'), function (other) {
+          if (other !== cb) other.checked = false;
+        });
+      } else if (k !== 'ALL' && cb.checked) {
+        var allCb = el.querySelector('[data-inc-excl-comp="ALL"]');
+        if (allCb) allCb.checked = false;
+      }
+    });
     var add = document.getElementById('rkIncExclusionAdd');
     if (add) add.addEventListener('click', function () {
       var select = document.getElementById('rkIncExclusionEmployee');
-      setIncentiveEmployeeExclusion(select && select.value, true, null);
+      var reasonEl = document.getElementById('rkIncExclusionReason');
+      var comps = incentiveSelectedExclusionComponents();
+      if (!comps.length) { rkToast('Centang minimal satu komponen yang ingin dikecualikan (atau gunakan Pulihkan untuk menghapus pengecualian).'); return; }
+      setIncentiveEmployeeExclusion(select && select.value, true, reasonEl && reasonEl.value, comps);
     });
+    var rst = document.getElementById('rkIncExclusionReset');
+    if (rst) rst.addEventListener('click', function () { incentiveApplyExclusionForm(''); });
     var list = document.getElementById('rkIncExclusionList');
     if (list) list.addEventListener('click', function (ev) {
+      var editBtn = ev.target.closest && ev.target.closest('[data-incentive-edit]');
+      if (editBtn) {
+        incentiveApplyExclusionForm(editBtn.getAttribute('data-incentive-edit'));
+        try { document.getElementById('rkIncExclusionEmployee').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+        return;
+      }
       var button = ev.target.closest && ev.target.closest('[data-incentive-restore]');
       if (!button) return;
-      setIncentiveEmployeeExclusion(button.getAttribute('data-incentive-restore'), false, null);
+      setIncentiveEmployeeExclusion(button.getAttribute('data-incentive-restore'), false, null, []);
     });
     loadIncentiveExclusions();
     syncEmpDirectory(false).then(paintIncentiveExclusions).catch(paintIncentiveExclusions);
@@ -27611,7 +28076,7 @@ function renderIncentiveFormulaPage(){
       }
       return '';
     }
-    var period=(document.getElementById('rkIncEmpPeriod')||{}).value||incentiveUI.period||incentiveMonthDefault();
+    var period=incentiveUI.period||(document.getElementById('rkIncEmpPeriod')||{}).value||incentiveMonthDefault();
     var p=incentiveBounds(period),selected=(document.getElementById('rkIncEmpNik')||{}).value||'ALL';
     if(!p){rkToast('Periode tidak valid.');return;}
     var btn=document.getElementById('rkIncEmpPrintReimburse');
@@ -28079,6 +28544,254 @@ function renderIncentiveFormulaPage(){
   }
   function printIncentiveEmployeeRecap(){return printIncentiveEmployeeMode('slip');}
   function printIncentiveEmployeeLedger(){return printIncentiveEmployeeMode('ledger');}
+
+  var reimRecapUI = { period: '', status: 'ALL', category: 'ALL', q: '', loading: false, error: '', rows: [], limits: null };
+  function reimRecapApprovalBadge(row) {
+    var st = String((row && (row.status || row.final_status || row.approval_status)) || '').trim().toUpperCase();
+    if (st === 'DISETUJUI' || st === 'APPROVED') return { cls: 'ok', label: 'Disetujui' };
+    if (st === 'PENDING_ATASAN' || st === 'SUBMITTED' || st === 'PENDING') return { cls: 'warn', label: 'Menunggu Atasan' };
+    if (st === 'PENDING_HR') return { cls: 'warn', label: 'Menunggu Superadmin' };
+    if (st === 'PENDING_CANCEL_ATASAN') return { cls: 'warn', label: 'Batal (Tunggu Atasan)' };
+    if (st === 'PENDING_CANCEL_HR') return { cls: 'warn', label: 'Batal (Tunggu HR)' };
+    if (st === 'DITOLAK_ATASAN') return { cls: 'bad', label: 'Ditolak Atasan' };
+    if (st === 'DITOLAK_HR' || st === 'DITOLAK' || st === 'REJECTED') return { cls: 'bad', label: 'Ditolak' };
+    if (st === 'DIBATALKAN' || st === 'CANCELLED') return { cls: 'muted', label: 'Dibatalkan' };
+    return { cls: 'info', label: st || '—' };
+  }
+  function reimRecapComputeBudgetInfo(rows, limits) {
+    var entLimit = Number((limits && (limits.entertain_limit ?? limits.entertain)) || 1800000);
+    var trLimit = Number((limits && (limits.transport_limit ?? limits.transport)) || 1200000);
+    var cumByEmpCat = Object.create(null);
+    var sorted = (rows || []).slice().sort(function (a, b) {
+      return String(a.request_date || a.created_at || '').localeCompare(String(b.request_date || b.created_at || '')) ||
+        String(reimbursementRequestId(a)).localeCompare(String(reimbursementRequestId(b)));
+    });
+    var budgetById = Object.create(null);
+    sorted.forEach(function (row) {
+      var id = reimbursementRequestId(row);
+      var amt = Math.max(0, Number(row.amount ?? row.nominal ?? 0) || 0);
+      var st = String(row.status || row.final_status || '').trim().toUpperCase();
+      var rawOver = row.over_budget_amount != null ? Number(row.over_budget_amount) : (row.over_budget_at_submission != null ? Number(row.over_budget_at_submission) : null);
+      var over = 0;
+      if (rawOver != null && Number.isFinite(rawOver)) {
+        over = Math.max(0, Math.min(amt, rawOver));
+      } else if (!/^DITOLAK|^DIBATALKAN|^REJECTED|^CANCELLED/.test(st)) {
+        var cat = String(row.category || '').trim().toUpperCase();
+        var cap = cat === 'ENTERTAIN' ? entLimit : (cat === 'TRANSPORT' ? trLimit : 0);
+        var key = String(row.employee_id || row.nik || '') + '|' + cat;
+        var prev = cumByEmpCat[key] || 0;
+        var next = prev + amt;
+        cumByEmpCat[key] = next;
+        over = cap > 0 ? Math.max(0, Math.min(amt, next - cap)) : 0;
+      }
+      budgetById[id] = {
+        amount: amt,
+        over: over,
+        within: Math.max(0, amt - over),
+        isOver: over > 0
+      };
+    });
+    return budgetById;
+  }
+  function renderReimbursementRecapPage() {
+    var el = document.getElementById('rkp-reimbursementRecap');
+    if (!el) return;
+    if (!reimRecapUI.period) reimRecapUI.period = incentiveUI.period || incentiveMonthDefault();
+    incentiveUI.period = reimRecapUI.period;
+    var pParts = String(reimRecapUI.period || incentiveMonthDefault()).match(/^(\d{4})-(\d{2})$/);
+    var pYear = pParts ? pParts[1] : String(incentiveJakartaParts().year);
+    var pMonth = pParts ? pParts[2] : '01';
+    var pBounds = incentiveBounds(reimRecapUI.period);
+    var rangeTxt = pBounds ? ('Periode payroll: ' + pBounds.from + ' s.d. ' + pBounds.to) : '';
+    el.innerHTML =
+      '<div class="rk-card rk-reim-recap-toolbar">' +
+        '<div class="rk-reim-recap-head"><div><h2>Rekap Reimbursement</h2><small id="rkReimRecapRange">' + escH(rangeTxt) + '</small></div>' +
+        '<div class="rk-toolbar" style="margin:0"><button type="button" class="rk-btn ghost" id="rkReimRecapReload">Muat Ulang</button><button type="button" class="rk-btn" id="rkReimRecapPrint">Cetak Reimbursement</button></div></div>' +
+        '<div class="rk-reim-recap-filters">' +
+          '<label>Bulan<select class="rk-in" id="rkReimRecapMonth">' + incentiveMonthOptions(reimRecapUI.period) + '</select></label>' +
+          '<label>Tahun<select class="rk-in" id="rkReimRecapYear">' + incentiveYearOptions(pYear) + '</select></label>' +
+          '<label>Status Approval<select class="rk-in" id="rkReimRecapStatus">' +
+            '<option value="ALL"' + (reimRecapUI.status === 'ALL' ? ' selected' : '') + '>Semua Status</option>' +
+            '<option value="PENDING"' + (reimRecapUI.status === 'PENDING' ? ' selected' : '') + '>Menunggu Approval</option>' +
+            '<option value="DISETUJUI"' + (reimRecapUI.status === 'DISETUJUI' ? ' selected' : '') + '>Disetujui</option>' +
+            '<option value="DITOLAK"' + (reimRecapUI.status === 'DITOLAK' ? ' selected' : '') + '>Ditolak</option>' +
+            '<option value="DIBATALKAN"' + (reimRecapUI.status === 'DIBATALKAN' ? ' selected' : '') + '>Dibatalkan</option>' +
+          '</select></label>' +
+          '<label>Kategori<select class="rk-in" id="rkReimRecapCat">' +
+            '<option value="ALL"' + (reimRecapUI.category === 'ALL' ? ' selected' : '') + '>Semua Kategori</option>' +
+            '<option value="TRANSPORT"' + (reimRecapUI.category === 'TRANSPORT' ? ' selected' : '') + '>Transport</option>' +
+            '<option value="ENTERTAIN"' + (reimRecapUI.category === 'ENTERTAIN' ? ' selected' : '') + '>Entertain</option>' +
+          '</select></label>' +
+          '<label>Cari<input type="search" class="rk-in" id="rkReimRecapSearch" placeholder="Nama, NIK, keterangan…" value="' + escH(reimRecapUI.q || '') + '"></label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rk-reim-recap-kpis" id="rkReimRecapKpis"></div>' +
+      '<div class="rk-card" id="rkReimRecapBody"><div class="rk-loading">Memuat rekap reimbursement...</div></div>';
+    var mEl = document.getElementById('rkReimRecapMonth');
+    var yEl = document.getElementById('rkReimRecapYear');
+    var sEl = document.getElementById('rkReimRecapStatus');
+    var cEl = document.getElementById('rkReimRecapCat');
+    var qEl = document.getElementById('rkReimRecapSearch');
+    var relBtn = document.getElementById('rkReimRecapReload');
+    var prBtn = document.getElementById('rkReimRecapPrint');
+    function syncPeriod() {
+      reimRecapUI.period = String((yEl && yEl.value) || pYear) + '-' + String((mEl && mEl.value) || pMonth).padStart(2, '0');
+      incentiveUI.period = reimRecapUI.period;
+      var b = incentiveBounds(reimRecapUI.period);
+      var rEl = document.getElementById('rkReimRecapRange');
+      if (rEl) rEl.textContent = b ? ('Periode payroll: ' + b.from + ' s.d. ' + b.to) : '';
+      loadReimbursementRecap(true);
+    }
+    if (mEl) mEl.addEventListener('change', syncPeriod);
+    if (yEl) yEl.addEventListener('change', syncPeriod);
+    if (sEl) sEl.addEventListener('change', function () { reimRecapUI.status = this.value || 'ALL'; loadReimbursementRecap(true); });
+    if (cEl) cEl.addEventListener('change', function () { reimRecapUI.category = this.value || 'ALL'; paintReimbursementRecap(); });
+    if (qEl) qEl.addEventListener('input', function () { reimRecapUI.q = this.value || ''; paintReimbursementRecap(); });
+    if (relBtn) relBtn.addEventListener('click', function () { loadReimbursementRecap(true); });
+    if (prBtn) prBtn.addEventListener('click', function () { incentiveUI.period = reimRecapUI.period; printIncentiveReimbursement(); });
+    loadReimbursementRecap(true);
+  }
+  function loadReimbursementRecap(force) {
+    var body = document.getElementById('rkReimRecapBody');
+    var kpis = document.getElementById('rkReimRecapKpis');
+    var p = incentiveBounds(reimRecapUI.period || incentiveMonthDefault());
+    if (!p) { if (body) body.innerHTML = '<div class="rk-empty">Periode tidak valid.</div>'; return Promise.resolve(null); }
+    if (reimRecapUI.loading && !force) return Promise.resolve(null);
+    reimRecapUI.loading = true;
+    reimRecapUI.error = '';
+    if (body) body.innerHTML = '<div class="rk-loading">Memuat rekap reimbursement...</div>';
+    if (kpis) kpis.innerHTML = '';
+    var statusParam = reimRecapUI.status && reimRecapUI.status !== 'ALL' ? reimRecapUI.status : null;
+    var fetchRecap = reimbursementRpc('hr_get_reimbursement_recap', {
+      p_start_date: p.from,
+      p_end_date: p.to,
+      p_employee_id: null,
+      p_status: statusParam
+    }, 30000).catch(function () {
+      return reimbursementRpc('hr_get_reimbursement_recap', {
+        p_start_date: p.from,
+        p_end_date: p.to,
+        p_employee_id: null
+      }, 30000);
+    });
+    return Promise.all([
+      fetchRecap,
+      reimRecapUI.limits ? Promise.resolve(reimRecapUI.limits) : rpcOptional('hr_get_reimbursement_limits', {}).catch(function () { return null; })
+    ]).then(function (pair) {
+      var res = pair[0], limRes = pair[1];
+      if (limRes && !reimRecapUI.limits) reimRecapUI.limits = limRes.limits || limRes.data || limRes;
+      if (!res || res.ok === false) {
+        throw new Error((res && res.message) || 'Data Rekap Reimbursement belum tersedia dari backend.');
+      }
+      var list = Array.isArray(res) ? res : (res.requests || res.records || res.data || []);
+      if (!Array.isArray(list)) list = [];
+      reimRecapUI.rows = list;
+      paintReimbursementRecap();
+      return list;
+    }).catch(function (err) {
+      reimRecapUI.error = (err && err.message) || String(err);
+      if (body) body.innerHTML = '<div class="rk-note">Gagal memuat Rekap Reimbursement: ' + escH(reimRecapUI.error) + '</div>';
+      return null;
+    }).finally(function () { reimRecapUI.loading = false; });
+  }
+  function paintReimbursementRecap() {
+    var body = document.getElementById('rkReimRecapBody');
+    var kpis = document.getElementById('rkReimRecapKpis');
+    if (!body) return;
+    var allRows = Array.isArray(reimRecapUI.rows) ? reimRecapUI.rows : [];
+    var budgetMap = reimRecapComputeBudgetInfo(allRows, reimRecapUI.limits);
+    var statusFilter = String(reimRecapUI.status || 'ALL').toUpperCase();
+    var catFilter = String(reimRecapUI.category || 'ALL').toUpperCase();
+    var q = String(reimRecapUI.q || '').trim().toLowerCase();
+    var filtered = allRows.filter(function (row) {
+      var st = String(row.status || row.final_status || '').trim().toUpperCase();
+      if (statusFilter === 'PENDING' && !/^PENDING|^SUBMITTED|^MENUNGGU/.test(st)) return false;
+      else if (statusFilter === 'DISETUJUI' && st !== 'DISETUJUI' && st !== 'APPROVED') return false;
+      else if (statusFilter === 'DITOLAK' && st.indexOf('DITOLAK') !== 0 && st !== 'REJECTED') return false;
+      else if (statusFilter === 'DIBATALKAN' && st !== 'DIBATALKAN' && st !== 'CANCELLED') return false;
+      var cat = String(row.category || '').trim().toUpperCase();
+      if (catFilter !== 'ALL' && cat !== catFilter) return false;
+      if (q) {
+        var hay = [row.request_date, row.employee_name, row.nama, row.employee_id, row.nik, row.note, row.catatan, row.category, st].join(' ').toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    }).sort(function (a, b) {
+      return String(b.request_date || b.created_at || '').localeCompare(String(a.request_date || a.created_at || ''));
+    });
+
+    var totalAmount = 0, onCount = 0, overCount = 0, pendingCount = 0;
+    filtered.forEach(function (row) {
+      var id = reimbursementRequestId(row);
+      var b = budgetMap[id] || { amount: Number(row.amount || 0) || 0, isOver: false };
+      totalAmount += b.amount;
+      if (b.isOver) overCount++; else onCount++;
+      var st = String(row.status || '').trim().toUpperCase();
+      if (/^PENDING|^SUBMITTED/.test(st)) pendingCount++;
+    });
+
+    if (kpis) {
+      kpis.innerHTML =
+        '<div class="rk-reim-kpi"><span>Total Pengajuan</span><strong>' + escH(String(filtered.length)) + ' item</strong></div>' +
+        '<div class="rk-reim-kpi"><span>Total Nominal</span><strong>' + incentiveMoney(totalAmount) + '</strong></div>' +
+        '<div class="rk-reim-kpi ok"><span>On Budget</span><strong>' + escH(String(onCount)) + ' item</strong></div>' +
+        '<div class="rk-reim-kpi bad"><span>Over Budget</span><strong>' + escH(String(overCount)) + ' item</strong></div>' +
+        '<div class="rk-reim-kpi warn"><span>Menunggu Approval</span><strong>' + escH(String(pendingCount)) + ' item</strong></div>';
+    }
+
+    if (!filtered.length) {
+      body.innerHTML = '<div class="rk-empty">Tidak ada data reimbursement yang cocok dengan filter terpilih.</div>';
+      return;
+    }
+
+    var rowsHtml = filtered.map(function (row) {
+      var id = reimbursementRequestId(row);
+      var tglRaw = String(row.request_date || row.tanggal || '').slice(0, 10);
+      var tglDisp = tglRaw && /^\d{4}-\d{2}-\d{2}$/.test(tglRaw) ? (tglRaw.slice(8, 10) + '/' + tglRaw.slice(5, 7) + '/' + tglRaw.slice(0, 4)) : (tglRaw || '—');
+      var nama = row.employee_name || row.nama || '—';
+      var nik = row.nik || row.employee_id || '—';
+      var cat = String(row.category || '').trim().toUpperCase();
+      var note = row.note || row.catatan || row.description || '—';
+      var b = budgetMap[id] || { amount: Number(row.amount || 0) || 0, over: 0, isOver: false };
+      var budgetHtml = b.isOver
+        ? '<span class="rk-reim-budget-pill over">Over Budget</span><small class="rk-reim-budget-sub">+' + escH(incentiveMoney(b.over)) + '</small>'
+        : '<span class="rk-reim-budget-pill on">On Budget</span>';
+      var badge = reimRecapApprovalBadge(row);
+      var canAct = typeof reimbursementCanActApprovalRow === 'function' && reimbursementCanActApprovalRow(row, S.user);
+      var actionBtn = canAct
+        ? '<button type="button" class="rk-mini primary" data-reim-recap-open="' + escH(id) + '" data-reim-recap-act="1">Proses</button>'
+        : '<button type="button" class="rk-mini ghost" data-reim-recap-open="' + escH(id) + '" data-reim-recap-act="0">Detail</button>';
+      return '<tr>' +
+        '<td style="white-space:nowrap">' + escH(tglDisp) + (cat ? '<br><small class="rk-muted">' + escH(cat) + '</small>' : '') + '</td>' +
+        '<td><b>' + escH(nama) + '</b></td>' +
+        '<td style="white-space:nowrap">' + escH(nik) + '</td>' +
+        '<td style="white-space:nowrap;font-weight:700">' + escH(incentiveMoney(b.amount)) + '</td>' +
+        '<td class="rk-reim-recap-note">' + escH(note) + '</td>' +
+        '<td>' + budgetHtml + '</td>' +
+        '<td><span class="rk-reim-st-pill ' + escH(badge.cls) + '">' + escH(badge.label) + '</span></td>' +
+        '<td style="white-space:nowrap">' + actionBtn + '</td>' +
+      '</tr>';
+    }).join('');
+
+    body.innerHTML =
+      '<div class="rk-table-wrap"><table class="rk-table rk-reim-recap-table"><thead><tr>' +
+        '<th>Tanggal</th><th>Nama</th><th>NIK</th><th>Nominal</th><th>Keterangan</th><th>Status Budget</th><th>Status Approval</th><th>Aksi</th>' +
+      '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+
+    body.onclick = function (ev) {
+      var btn = ev.target && ev.target.closest && ev.target.closest('[data-reim-recap-open]');
+      if (!btn) return;
+      var rid = btn.getAttribute('data-reim-recap-open');
+      var canAct = btn.getAttribute('data-reim-recap-act') === '1';
+      var found = filtered.find(function (x) { return reimbursementRequestId(x) === rid; });
+      if (!found) return;
+      if (typeof myApprovalUI !== 'undefined' && myApprovalUI) {
+        myApprovalUI.rows = (myApprovalUI.rows || []).filter(function (x) { return !(x.kind === 'reimbursement' && String(x.id) === rid); });
+        myApprovalUI.rows.push({ kind: 'reimbursement', id: rid, row: found });
+      }
+      if (typeof openDesktopReimbursementDetail === 'function') openDesktopReimbursementDetail(rid, !canAct);
+    };
+  }
 
   var incentiveAuditUI = { period: '', segment: 'ALL', employeeNik: 'ALL', q: '', rows: [], view: null };
   function renderIncentiveAuditPage() {
@@ -28649,23 +29362,39 @@ function renderIncentiveFormulaPage(){
     if (remBar) {
       if (S && S.approver) {
         var perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+        var sndOn = typeof rhIsNotifSoundEnabled === 'function' ? rhIsNotifSoundEnabled() : true;
         remBar.style.display = 'flex';
         remBar.innerHTML = '<span>Pengingat 10:00 WIB: <b>' + (perm === 'granted' ? 'Aktif' : (perm === 'denied' ? 'Diblokir browser' : 'Belum diizinkan')) + '</b></span>' +
-          '<div style="display:flex;gap:6px">' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button type="button" class="rk-mini ' + (sndOn ? 'ok' : 'ghost') + '" id="rkNotifSoundBtn" title="Aktif/nonaktifkan nada notifikasi">' + (sndOn ? 'Nada Aktif' : 'Senyap') + '</button>' +
           (perm !== 'granted' && perm !== 'unsupported' ? '<button type="button" class="rk-mini primary" id="rkNotifEnableBtn">Aktifkan</button>' : '') +
           '<button type="button" class="rk-mini ghost" id="rkNotifTest10Btn">Tes Notif</button>' +
           '</div>';
+        var sndBtn = document.getElementById('rkNotifSoundBtn');
+        if (sndBtn) sndBtn.onclick = function (ev) {
+          ev.stopPropagation();
+          var next = !(typeof rhIsNotifSoundEnabled === 'function' && rhIsNotifSoundEnabled());
+          if (typeof rhSetNotifSoundEnabled === 'function') rhSetNotifSoundEnabled(next);
+          if (next && typeof rhPlayNotificationChime === 'function') rhPlayNotificationChime(true);
+          rkToast(next ? 'Nada notifikasi diaktifkan.' : 'Nada notifikasi disenyapkan.');
+        };
         var enBtn = document.getElementById('rkNotifEnableBtn');
         if (enBtn) enBtn.onclick = function (ev) {
           ev.stopPropagation();
-          if (typeof Notification !== 'undefined') Notification.requestPermission().then(function () { paintDeskNotifItems(); });
+          if (typeof rhUnlockNotifAudio === 'function') rhUnlockNotifAudio();
+          if (typeof Notification !== 'undefined') Notification.requestPermission().then(function () {
+            paintDeskNotifItems();
+            if (typeof rhSyncPwaBadgeAndReminder === 'function') rhSyncPwaBadgeAndReminder(true);
+          });
         };
         var t10Btn = document.getElementById('rkNotifTest10Btn');
         if (t10Btn) t10Btn.onclick = function (ev) {
           ev.stopPropagation();
+          if (typeof rhUnlockNotifAudio === 'function') rhUnlockNotifAudio();
           var ok = typeof window.rhCheck10WibApproverNotification === 'function' ? window.rhCheck10WibApproverNotification(true) : false;
-          if (!ok) rkToast('Aktifkan izin notifikasi browser terlebih dahulu.');
-          else rkToast('Notifikasi pengingat approver dikirim.');
+          if (!ok && typeof rhPlayNotificationChime === 'function') rhPlayNotificationChime(true);
+          if (!ok) rkToast('Nada diputar. Aktifkan izin notifikasi browser/PWA untuk pop-up pengingat.');
+          else rkToast('Notifikasi pengingat & nada approver dikirim.');
         };
       } else {
         remBar.style.display = 'none';
@@ -32728,7 +33457,54 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-time24-wrap { display: inline-flex; align-items: center; gap: 6px; width: 100%; }
 .rk-time24-wrap select { min-width: 68px; text-align: center; }
 .rk-time24-wrap span { font-weight: 800; color: #365040; }
-.rk-notif-reminder-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid #E4ECE6; background: #F7FAF8; font-size: 11px; color: #3D5948; }
+.rk-notif-reminder-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid #E4ECE6; background: #F7FAF8; font-size: 11px; color: #3D5948; flex-wrap: wrap; }
+.rk-mini.ok { background: #E7F5EC; color: #0E6245; border-color: #A8D5B9; font-weight: 700; }
+.rh-mobile-notif-bar { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid #D8E5DC; background: #F4FAF6; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #24402E; }
+.rh-mobile-notif-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rh-mobile-notif-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rh-mobile-notif-btn { border: 1px solid #C6D8CC; background: #FFFFFF; color: #1F3D2B; border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.rh-mobile-notif-btn.primary { background: #007850; border-color: #007850; color: #FFFFFF; }
+.rh-mobile-notif-btn.ok { background: #E6F4EC; border-color: #9CCCB0; color: #0B5E3F; }
+.rh-area-warn-card { max-width: 420px; width: 92vw; text-align: left; padding: 20px; border-radius: 16px; background: #FFFFFF; }
+.rh-area-warn-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 8px; background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 10px; }
+.rh-area-warn-title { margin: 0 0 8px; font-size: 17px; font-weight: 800; color: #16261C; }
+.rh-area-warn-msg { margin: 0 0 16px; font-size: 13.5px; line-height: 1.5; color: #36493D; }
+.rh-area-warn-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rh-btn-area-sekitar { border: 0; border-radius: 10px; padding: 11px 12px; font-size: 13px; font-weight: 700; cursor: pointer; background: #15803D; color: #FFFFFF; }
+.rh-btn-area-sekitar:hover { background: #166534; }
+.rh-btn-area-lain { border: 0; border-radius: 10px; padding: 11px 12px; font-size: 13px; font-weight: 700; cursor: pointer; background: #C62828; color: #FFFFFF; }
+.rh-btn-area-lain:hover { background: #B71C1C; }
+@media (max-width: 420px) { .rh-area-warn-actions { grid-template-columns: 1fr; } }
+.rk-inc-excl-comp-wrap { margin-top: 12px; padding-top: 12px; border-top: 1px solid #E5EDE7; }
+.rk-inc-excl-comp-label { font-size: 12px; font-weight: 700; color: #2D4737; margin-bottom: 8px; }
+.rk-inc-excl-comp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.rk-inc-excl-comp { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #DCE7DE; border-radius: 8px; background: #F9FCFA; font-size: 12.5px; color: #223B2B; cursor: pointer; }
+.rk-inc-excl-comp input { accent-color: #007850; width: 15px; height: 15px; }
+.rk-reim-recap-toolbar { margin-bottom: 12px; }
+.rk-reim-recap-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.rk-reim-recap-head h2 { margin: 0; font-size: 18px; }
+.rk-reim-recap-head small { color: #5C6F62; font-size: 12px; }
+.rk-reim-recap-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.rk-reim-recap-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 700; color: #3D5948; }
+.rk-reim-recap-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.rk-reim-kpi { background: #FFFFFF; border: 1px solid #DCE7DE; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.rk-reim-kpi span { font-size: 11px; color: #5B6F62; font-weight: 600; }
+.rk-reim-kpi strong { font-size: 15px; color: #193223; }
+.rk-reim-kpi.ok strong { color: #0B6B46; }
+.rk-reim-kpi.bad strong { color: #B91C1C; }
+.rk-reim-kpi.warn strong { color: #9A5B00; }
+.rk-reim-recap-note { max-width: 280px; white-space: normal; word-break: break-word; }
+.rk-reim-budget-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.rk-reim-budget-pill.on { background: #E7F6EC; color: #0E6B47; border: 1px solid #B5DFC5; }
+.rk-reim-budget-pill.over { background: #FEECEC; color: #B91C1C; border: 1px solid #F7BABA; }
+.rk-reim-budget-sub { display: block; margin-top: 2px; font-size: 10.5px; color: #B91C1C; font-weight: 700; }
+.rk-reim-st-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.rk-reim-st-pill.ok { background: #E7F6EC; color: #0E6B47; }
+.rk-reim-st-pill.warn { background: #FEF6E0; color: #945B00; }
+.rk-reim-st-pill.bad { background: #FEECEC; color: #B91C1C; }
+.rk-reim-st-pill.muted, .rk-reim-st-pill.info { background: #EEF2EF; color: #4C5D52; }
+@media (max-width: 1100px) { .rk-reim-recap-filters, .rk-reim-recap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .rk-reim-recap-filters, .rk-reim-recap-kpis { grid-template-columns: 1fr; } }
 .rk-mig-tophead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .rk-mig-security { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid #DCE7DE; background: #F7FAF8; font-size: 12px; color: #354D3E; margin-bottom: 16px; flex-wrap: wrap; }
 .rk-mig-security.on { background: #ECF7F0; border-color: #9BC8AA; color: #00553A; }

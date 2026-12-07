@@ -1,4 +1,4 @@
-/* ReHolz HRIS Service Worker v96.
+/* ReHolz HRIS Service Worker v97.
  * GitHub Pages deployment: publish this file beside index.html as sw.js,
  * and keep the assets/ folder (logo) beside them.
  * The app shell is resolved from the Service Worker scope (./), never a versioned HTML filename.
@@ -6,9 +6,9 @@
  */
 'use strict';
 
-const RH_SW_RELEASE = 'v96-hris-audit-fixes';
-const RH_EXPECTED_HTML_RELEASE = 'v14.18.0-hris-audit-fixes';
-const RH_SHELL_CACHE = 'rehholz-app-shell-v96';
+const RH_SW_RELEASE = 'v97-hris-audit-fixes';
+const RH_EXPECTED_HTML_RELEASE = 'v14.19.0-hris-fixes';
+const RH_SHELL_CACHE = 'rehholz-app-shell-v97';
 const RH_ASSET_CACHE = 'reholz-app-assets-v3';
 const RH_CDN_CACHE = 'reholz-cdn-libs-v1';
 const RH_NOTIF_DB_NAME = 'reholz_pwa_notif_v1';
@@ -97,36 +97,58 @@ async function applySwAppBadge(count) {
   } catch (_) {}
 }
 
+async function notifyOpenClientsToPlayChime(pendingTotal) {
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if (!isAppNavigation(client.url)) continue;
+      try {
+        client.postMessage({ type: 'REHOLZ_PLAY_NOTIF_SOUND', pendingTotal: Number(pendingTotal || 0) });
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 async function maybeShow10WibApproverNotification(forceTest) {
   const state = await readNotifState();
   if (!state) return false;
-  const pendingTotal = Math.max(0, Number(state.pendingTotal || 0));
+  const pendingTotal = Math.max(0, Number(state.pendingTotal != null ? state.pendingTotal : (state.badgeCount || 0)));
+  const isApprover = !!state.isApprover;
+  const isEnabled = state.enabled !== false && isApprover;
+  const soundEnabled = state.soundEnabled !== false;
   await applySwAppBadge(pendingTotal);
   if (!forceTest) {
-    if (!state.enabled || !state.isApprover || pendingTotal <= 0) return false;
+    if (!isEnabled || pendingTotal <= 0) return false;
     const wib = getWibClock(Date.now());
     if (wib.hour < 10) return false;
     if (state.lastSentDateWib === wib.dateIso) return false;
-  } else if (pendingTotal <= 0 && !state.isApprover) {
-    // Tetap izinkan test notification bila pengguna menekan Tes Notifikasi
   }
 
-  if (Notification && Notification.permission !== 'granted') return false;
+  if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return false;
   const title = pendingTotal > 0
-    ? `ReHolz HRIS · ${pendingTotal} pengajuan menunggu persetujuan`
-    : 'ReHolz HRIS · Tidak ada pengajuan tertunda';
+    ? `Ada ${pendingTotal} Pengajuan yang menunggu Approval Anda`
+    : 'Ada 0 Pengajuan yang menunggu Approval Anda';
   const body = pendingTotal > 0
-    ? (state.summaryText || `${pendingTotal} pengajuan membutuhkan persetujuan Anda hari ini.`)
-    : 'Pengingat harian Approver (10:00 WIB) aktif. Semua antrean sudah bersih.';
+    ? (state.summaryText || `Ada ${pendingTotal} pengajuan (absen/cuti/reimbursement/kunjungan) menunggu approval Anda. Ketuk untuk membuka antrean.`)
+    : 'Pengingat harian Approver (10:00 WIB) aktif. Saat ini tidak ada antrean menunggu.';
   const wibNow = getWibClock(Date.now());
   await self.registration.showNotification(title, {
     body,
     icon: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
     badge: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
     tag: forceTest ? 'reholz-approver-test' : ('reholz-approver-10wib-' + wibNow.dateIso),
-    renotify: !!forceTest,
+    renotify: true,
+    silent: !soundEnabled,
+    vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
+    requireInteraction: pendingTotal > 0,
+    actions: [
+      { action: 'open', title: 'Buka Approval' }
+    ],
     data: { url: new URL('./?open=approvals', RH_SCOPE_URL).href }
   });
+  if (soundEnabled) {
+    await notifyOpenClientsToPlayChime(pendingTotal);
+  }
   if (!forceTest) {
     await writeNotifState(Object.assign({}, state, { lastSentDateWib: wibNow.dateIso }));
   }
@@ -291,12 +313,37 @@ self.addEventListener('message', event => {
   if (data.type === 'SET_APP_BADGE') {
     event.waitUntil((async () => {
       const prev = await readNotifState();
-      const next = Object.assign({}, prev || {}, data.state || {}, {
-        pendingTotal: Math.max(0, Number(data.count != null ? data.count : (data.state && data.state.pendingTotal) || 0)),
+      const incomingState = (data.state && typeof data.state === 'object') ? data.state : {};
+      const pendingTotal = Math.max(0, Number(
+        data.pendingTotal != null ? data.pendingTotal
+        : (data.count != null ? data.count
+          : (incomingState.pendingTotal != null ? incomingState.pendingTotal
+            : (data.badgeCount != null ? data.badgeCount : 0)))
+      ));
+      const badgeCount = Math.max(0, Number(
+        data.badgeCount != null ? data.badgeCount
+        : (data.count != null ? data.count : pendingTotal)
+      ));
+      const isApprover = incomingState.isApprover != null ? !!incomingState.isApprover
+        : (data.isApprover != null ? !!data.isApprover : !!(prev && prev.isApprover));
+      const enabled = incomingState.enabled != null ? !!incomingState.enabled
+        : (data.enabled != null ? !!data.enabled : isApprover);
+      const soundEnabled = incomingState.soundEnabled != null ? !!incomingState.soundEnabled
+        : (data.soundEnabled != null ? !!data.soundEnabled : (prev && prev.soundEnabled != null ? !!prev.soundEnabled : true));
+      const next = Object.assign({}, prev || {}, incomingState, {
+        enabled,
+        isApprover,
+        approverName: incomingState.approverName || data.approverName || (prev && prev.approverName) || '',
+        summaryText: incomingState.summaryText != null ? incomingState.summaryText : (data.summaryText != null ? data.summaryText : (prev && prev.summaryText) || ''),
+        soundEnabled,
+        pendingTotal,
+        badgeCount,
+        breakdown: incomingState.breakdown || data.breakdown || (prev && prev.breakdown) || null,
         updatedAt: Date.now()
       });
       await writeNotifState(next);
-      await applySwAppBadge(next.pendingTotal);
+      await applySwAppBadge(badgeCount);
+      await maybeShow10WibApproverNotification(false);
     })());
   }
   if (data.type === 'APPROVER_REMINDER_CHECK') {
@@ -317,6 +364,39 @@ self.addEventListener('periodicsync', event => {
   if (event && event.tag === 'reholz-approver-10wib') {
     event.waitUntil(maybeShow10WibApproverNotification(false));
   }
+});
+
+self.addEventListener('push', event => {
+  event.waitUntil((async () => {
+    let payload = {};
+    try {
+      payload = event && event.data ? (event.data.json() || {}) : {};
+    } catch (_) {
+      try { payload = { body: event && event.data ? event.data.text() : '' }; } catch (_e) { payload = {}; }
+    }
+    const state = (await readNotifState()) || {};
+    const pendingTotal = Math.max(0, Number(payload.pendingTotal != null ? payload.pendingTotal : (state.pendingTotal || 0)));
+    const soundEnabled = state.soundEnabled !== false && payload.silent !== true;
+    const title = payload.title || (pendingTotal > 0
+      ? `Ada ${pendingTotal} Pengajuan yang menunggu Approval Anda`
+      : 'ReHolz HRIS · Pemberitahuan Approval');
+    const body = payload.body || state.summaryText || 'Ketuk untuk membuka daftar pengajuan menunggu persetujuan Anda.';
+    await self.registration.showNotification(title, {
+      body,
+      icon: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
+      badge: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
+      tag: payload.tag || 'reholz-approver-push',
+      renotify: true,
+      silent: !soundEnabled,
+      vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
+      requireInteraction: pendingTotal > 0,
+      actions: [{ action: 'open', title: 'Buka Approval' }],
+      data: { url: payload.url || new URL('./?open=approvals', RH_SCOPE_URL).href }
+    });
+    if (soundEnabled) {
+      await notifyOpenClientsToPlayChime(pendingTotal);
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', event => {
