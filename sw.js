@@ -1,18 +1,14 @@
-/* ReHolz HRIS Service Worker v97.
- * GitHub Pages deployment: publish this file beside index.html as sw.js,
- * and keep the assets/ folder (logo) beside them.
- * The app shell is resolved from the Service Worker scope (./), never a versioned HTML filename.
+/* ReHolz HRIS Service Worker v98.
+ * Backend-driven 10:00 WIB Approver Push + PWA App Shell caching.
  * Release compatibility is checked only with the reholz-release marker inside the HTML.
  */
 'use strict';
 
-const RH_SW_RELEASE = 'v97-hris-audit-fixes';
-const RH_EXPECTED_HTML_RELEASE = 'v14.19.0-hris-fixes';
-const RH_SHELL_CACHE = 'rehholz-app-shell-v97';
+const RH_SW_RELEASE = 'v98-backend-push-notif';
+const RH_EXPECTED_HTML_RELEASE = 'v14.20.0-backend-push';
+const RH_SHELL_CACHE = 'rehholz-app-shell-v98';
 const RH_ASSET_CACHE = 'reholz-app-assets-v3';
 const RH_CDN_CACHE = 'reholz-cdn-libs-v1';
-const RH_NOTIF_DB_NAME = 'reholz_pwa_notif_v1';
-const RH_NOTIF_STORE = 'state';
 const RH_ASSET_URLS = [
   './manifest.webmanifest',
   './assets/reholz-logo-green.png',
@@ -27,63 +23,6 @@ const RH_SCOPE_URL = new URL(self.registration.scope);
 // GitHub Pages serves index.html automatically at the scope directory URL.
 const RH_CANONICAL_APP_URL = new URL('./', RH_SCOPE_URL);
 
-function openNotifDb() {
-  return new Promise((resolve, reject) => {
-    try {
-      const req = indexedDB.open(RH_NOTIF_DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(RH_NOTIF_STORE)) {
-          db.createObjectStore(RH_NOTIF_STORE);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    } catch (e) {
-      reject(e);
-    }
-  });
-}
-
-async function readNotifState() {
-  try {
-    const db = await openNotifDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(RH_NOTIF_STORE, 'readonly');
-      const store = tx.objectStore(RH_NOTIF_STORE);
-      const req = store.get('approverState');
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-    });
-  } catch (_) {
-    return null;
-  }
-}
-
-async function writeNotifState(nextState) {
-  try {
-    const db = await openNotifDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(RH_NOTIF_STORE, 'readwrite');
-      const store = tx.objectStore(RH_NOTIF_STORE);
-      const req = store.put(nextState, 'approverState');
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
-    });
-  } catch (_) {
-    return false;
-  }
-}
-
-function getWibClock(nowMs) {
-  const jkt = new Date((Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now()) + 7 * 3600000);
-  return {
-    dateIso: jkt.toISOString().slice(0, 10),
-    hour: jkt.getUTCHours(),
-    minute: jkt.getUTCMinutes()
-  };
-}
-
 async function applySwAppBadge(count) {
   const n = Math.max(0, Math.floor(Number(count || 0)));
   try {
@@ -95,64 +34,6 @@ async function applySwAppBadge(count) {
       else if (typeof self.navigator.clearAppBadge === 'function') await self.navigator.clearAppBadge();
     }
   } catch (_) {}
-}
-
-async function notifyOpenClientsToPlayChime(pendingTotal) {
-  try {
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of clients) {
-      if (!isAppNavigation(client.url)) continue;
-      try {
-        client.postMessage({ type: 'REHOLZ_PLAY_NOTIF_SOUND', pendingTotal: Number(pendingTotal || 0) });
-      } catch (_) {}
-    }
-  } catch (_) {}
-}
-
-async function maybeShow10WibApproverNotification(forceTest) {
-  const state = await readNotifState();
-  if (!state) return false;
-  const pendingTotal = Math.max(0, Number(state.pendingTotal != null ? state.pendingTotal : (state.badgeCount || 0)));
-  const isApprover = !!state.isApprover;
-  const isEnabled = state.enabled !== false && isApprover;
-  const soundEnabled = state.soundEnabled !== false;
-  await applySwAppBadge(pendingTotal);
-  if (!forceTest) {
-    if (!isEnabled || pendingTotal <= 0) return false;
-    const wib = getWibClock(Date.now());
-    if (wib.hour < 10) return false;
-    if (state.lastSentDateWib === wib.dateIso) return false;
-  }
-
-  if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return false;
-  const title = pendingTotal > 0
-    ? `Ada ${pendingTotal} Pengajuan yang menunggu Approval Anda`
-    : 'Ada 0 Pengajuan yang menunggu Approval Anda';
-  const body = pendingTotal > 0
-    ? (state.summaryText || `Ada ${pendingTotal} pengajuan (absen/cuti/reimbursement/kunjungan) menunggu approval Anda. Ketuk untuk membuka antrean.`)
-    : 'Pengingat harian Approver (10:00 WIB) aktif. Saat ini tidak ada antrean menunggu.';
-  const wibNow = getWibClock(Date.now());
-  await self.registration.showNotification(title, {
-    body,
-    icon: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
-    badge: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
-    tag: forceTest ? 'reholz-approver-test' : ('reholz-approver-10wib-' + wibNow.dateIso),
-    renotify: true,
-    silent: !soundEnabled,
-    vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
-    requireInteraction: pendingTotal > 0,
-    actions: [
-      { action: 'open', title: 'Buka Approval' }
-    ],
-    data: { url: new URL('./?open=approvals', RH_SCOPE_URL).href }
-  });
-  if (soundEnabled) {
-    await notifyOpenClientsToPlayChime(pendingTotal);
-  }
-  if (!forceTest) {
-    await writeNotifState(Object.assign({}, state, { lastSentDateWib: wibNow.dateIso }));
-  }
-  return true;
 }
 
 function isAppNavigation(urlValue) {
@@ -311,43 +192,8 @@ self.addEventListener('message', event => {
     })());
   }
   if (data.type === 'SET_APP_BADGE') {
-    event.waitUntil((async () => {
-      const prev = await readNotifState();
-      const incomingState = (data.state && typeof data.state === 'object') ? data.state : {};
-      const pendingTotal = Math.max(0, Number(
-        data.pendingTotal != null ? data.pendingTotal
-        : (data.count != null ? data.count
-          : (incomingState.pendingTotal != null ? incomingState.pendingTotal
-            : (data.badgeCount != null ? data.badgeCount : 0)))
-      ));
-      const badgeCount = Math.max(0, Number(
-        data.badgeCount != null ? data.badgeCount
-        : (data.count != null ? data.count : pendingTotal)
-      ));
-      const isApprover = incomingState.isApprover != null ? !!incomingState.isApprover
-        : (data.isApprover != null ? !!data.isApprover : !!(prev && prev.isApprover));
-      const enabled = incomingState.enabled != null ? !!incomingState.enabled
-        : (data.enabled != null ? !!data.enabled : isApprover);
-      const soundEnabled = incomingState.soundEnabled != null ? !!incomingState.soundEnabled
-        : (data.soundEnabled != null ? !!data.soundEnabled : (prev && prev.soundEnabled != null ? !!prev.soundEnabled : true));
-      const next = Object.assign({}, prev || {}, incomingState, {
-        enabled,
-        isApprover,
-        approverName: incomingState.approverName || data.approverName || (prev && prev.approverName) || '',
-        summaryText: incomingState.summaryText != null ? incomingState.summaryText : (data.summaryText != null ? data.summaryText : (prev && prev.summaryText) || ''),
-        soundEnabled,
-        pendingTotal,
-        badgeCount,
-        breakdown: incomingState.breakdown || data.breakdown || (prev && prev.breakdown) || null,
-        updatedAt: Date.now()
-      });
-      await writeNotifState(next);
-      await applySwAppBadge(badgeCount);
-      await maybeShow10WibApproverNotification(false);
-    })());
-  }
-  if (data.type === 'APPROVER_REMINDER_CHECK') {
-    event.waitUntil(maybeShow10WibApproverNotification(!!data.forceTest));
+    const count = Math.max(0, Number(data.badgeCount != null ? data.badgeCount : (data.count != null ? data.count : 0)));
+    event.waitUntil(applySwAppBadge(count));
   }
   if (data.type === 'CLIENT_RELEASE') {
     try {
@@ -360,12 +206,7 @@ self.addEventListener('message', event => {
   }
 });
 
-self.addEventListener('periodicsync', event => {
-  if (event && event.tag === 'reholz-approver-10wib') {
-    event.waitUntil(maybeShow10WibApproverNotification(false));
-  }
-});
-
+// Backend Web Push pukul 10:00 WIB -> notifikasi OS native (bunyi & getar mengikuti perangkat layaknya WA/SMS).
 self.addEventListener('push', event => {
   event.waitUntil((async () => {
     let payload = {};
@@ -374,28 +215,35 @@ self.addEventListener('push', event => {
     } catch (_) {
       try { payload = { body: event && event.data ? event.data.text() : '' }; } catch (_e) { payload = {}; }
     }
-    const state = (await readNotifState()) || {};
-    const pendingTotal = Math.max(0, Number(payload.pendingTotal != null ? payload.pendingTotal : (state.pendingTotal || 0)));
-    const soundEnabled = state.soundEnabled !== false && payload.silent !== true;
+    const pendingTotal = Math.max(0, Number(payload.pendingTotal != null ? payload.pendingTotal : 0));
+    if (payload.pendingTotal != null) {
+      await applySwAppBadge(pendingTotal);
+    }
+    if (payload.pendingTotal != null && pendingTotal <= 0 && !payload.body) {
+      return;
+    }
+    if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      return;
+    }
     const title = payload.title || (pendingTotal > 0
       ? `Ada ${pendingTotal} Pengajuan yang menunggu Approval Anda`
       : 'ReHolz HRIS · Pemberitahuan Approval');
-    const body = payload.body || state.summaryText || 'Ketuk untuk membuka daftar pengajuan menunggu persetujuan Anda.';
+    const body = payload.body || 'Ketuk untuk membuka daftar pengajuan menunggu persetujuan Anda.';
+    const tag = payload.tag || ('reholz-approver-10wib-' + (payload.digestDate || 'daily'));
+    const targetUrl = payload.url ? new URL(payload.url, RH_SCOPE_URL).href : new URL('./?open=approvals', RH_SCOPE_URL).href;
+
     await self.registration.showNotification(title, {
       body,
       icon: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
       badge: new URL('./assets/pwa-192x192.png', RH_SCOPE_URL).href,
-      tag: payload.tag || 'reholz-approver-push',
+      tag,
       renotify: true,
-      silent: !soundEnabled,
-      vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
+      silent: false,
+      vibrate: [220, 100, 220, 100, 280],
       requireInteraction: pendingTotal > 0,
       actions: [{ action: 'open', title: 'Buka Approval' }],
-      data: { url: payload.url || new URL('./?open=approvals', RH_SCOPE_URL).href }
+      data: { url: targetUrl }
     });
-    if (soundEnabled) {
-      await notifyOpenClientsToPlayChime(pendingTotal);
-    }
   })());
 });
 

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="id"><head>
-<meta name="reholz-release" content="v14.19.0-hris-fixes">
+<meta name="reholz-release" content="v14.20.0-backend-push">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <link rel="preconnect" href="https://unpkg.com" crossorigin="">
@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/pwa-192x192.png">
-<meta name="app-release" content="v14.19.0-hris-fixes">
+<meta name="app-release" content="v14.20.0-backend-push">
 <title>ReHolz HRIS</title>
 <meta name="description" content="Portal sistem terintegrasi untuk mengelola data karyawan ReHolz.">
 <meta property="og:title" content="ReHolz HRIS">
@@ -3880,7 +3880,7 @@ window.__APP_PREPARING_ASSETS = true;
     <button id="itab0" class="on" onclick="switchInboxTab(0)">Untuk Anda</button>
     <button id="itab1" onclick="switchInboxTab(1)">Perlu persetujuan <span class="badge-n" id="inboxBadge" style="display: none;">0</span></button>
   </div>
-  <div id="rhMobileNotifBar" class="rh-mobile-notif-bar" style="display:none"></div>
+  <div id="rhPushOptInBar" class="rh-push-optin-bar" style="display:none"></div>
   <div id="paneNotif"><div class="empty">Memuat...</div></div>
   <div id="paneAppr" style="display:none"><div class="empty">Memuat...</div></div>
 </section>
@@ -4395,8 +4395,8 @@ if (typeof window !== 'undefined') {
   window.SUPABASE_ANON_KEY = SUPABASE_ANON_KEY;
 }
 var APP_VERSION = '6.9-REHOLZ-REIMBURSEMENT-REALIZATION-APPROVAL-SDR'; // Kept in sync with existing app-version RPC to avoid forced reload loops.
-var RH_HTML_RELEASE = 'v14.19.0-hris-fixes';
-var RH_DISPLAY_VERSION = 'v14.19.0';
+var RH_HTML_RELEASE = 'v14.20.0-backend-push';
+var RH_DISPLAY_VERSION = 'v14.20.0';
 var RH_RELEASE_STORAGE_KEY = 'reh_html_release_seen';
 var RH_RELEASE_UPGRADE_ACTIVE = false;
 var MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
@@ -4843,9 +4843,13 @@ function rhApplyWorkRulesToRuntime(rules) {
     if (typeof S !== 'undefined' && S && S.user && S.user.nik && typeof rhIsEffectiveApproverUser === 'function') {
       var empPool = (typeof DATA !== 'undefined' && DATA) ? ((DATA.karList || []).concat(DATA.empList || [])) : [];
       var rawSub = !!(S._rawHasSubordinates);
+      var prevApprover = !!S.approver;
       S.approver = rhIsEffectiveApproverUser(S.user, rawSub, RH_WORK_RULES, empPool);
       if (typeof applyRoleMenus === 'function') applyRoleMenus();
       if (typeof window.refreshDesktopShellRoles === 'function') window.refreshDesktopShellRoles();
+      if (prevApprover !== S.approver && typeof window.rhInitBackendNotifications === 'function') {
+        window.rhInitBackendNotifications();
+      }
     }
   } catch (e) {}
   try { if (typeof renderHomeAnnouncement === 'function') renderHomeAnnouncement(); } catch (e) {}
@@ -8064,110 +8068,246 @@ function rhEmpComboValue(selectValue, customValue) {
   return sv;
 }
 
-function rhComputeApproverNotificationState(queue, nowDate, lastShownDateIso) {
-  queue = queue || {};
-  var parsed = (nowDate && typeof nowDate.getTime === 'function')
-    ? new Date(nowDate.getTime())
-    : (nowDate ? new Date(nowDate) : new Date());
-  var now = isNaN(parsed.getTime()) ? new Date() : parsed;
-  var jkt = new Date(now.getTime() + 7 * 3600000);
-  var todayWib = jkt.toISOString().slice(0, 10);
-  var hourWib = jkt.getUTCHours();
-  var minuteWib = jkt.getUTCMinutes();
-  var absensi = Array.isArray(queue.absensi) ? queue.absensi.length : Number(queue.absensi || 0);
-  var cuti = Array.isArray(queue.cuti) ? queue.cuti.length : Number(queue.cuti || 0);
-  var reimbursement = Array.isArray(queue.reimbursement) ? queue.reimbursement.length : Number(queue.reimbursement || 0);
-  var checkpoints = Array.isArray(queue.checkpoints) ? queue.checkpoints.length : Number(queue.checkpoints || 0);
-  var totalPending = Math.max(0, absensi + cuti + reimbursement + checkpoints);
-  var past10Wib = (hourWib > 10) || (hourWib === 10 && minuteWib >= 0);
-  var shouldNotify = totalPending > 0 && past10Wib && String(lastShownDateIso || '') !== todayWib;
-  var parts = [];
-  if (absensi) parts.push(absensi + ' Presensi');
-  if (cuti) parts.push(cuti + ' Time Off');
-  if (reimbursement) parts.push(reimbursement + ' Reimbursement');
-  if (checkpoints) parts.push(checkpoints + ' Checkpoint');
-  return {
-    todayWib: todayWib,
-    hourWib: hourWib,
-    minuteWib: minuteWib,
-    totalPending: totalPending,
-    shouldNotify: shouldNotify,
-    title: totalPending > 0
-      ? ('Ada ' + totalPending + ' Pengajuan yang menunggu Approval Anda')
-      : 'Ada 0 Pengajuan yang menunggu Approval Anda',
-    body: parts.length
-      ? (parts.join(' · ') + ' — Ketuk untuk meninjau & memproses persetujuan.')
-      : 'Pengingat harian Approver (10:00 WIB) aktif. Saat ini tidak ada antrean menunggu.'
-  };
+var __rhVapidPublicKeyCache = null;
+var __rhDigestRealtimeChannel = null;
+var __rhDigestRealtimeNik = '';
+
+function rhBase64UrlToUint8Array(base64Url) {
+  var pad = '='.repeat((4 - (base64Url.length % 4)) % 4);
+  var base64 = (base64Url + pad).replace(/-/g, '+').replace(/_/g, '/');
+  var raw = atob(base64);
+  var out = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
 }
 
-var RH_NOTIF_SOUND_KEY = 'rh_notif_sound_v1';
-var __rhAudioCtx = null;
-function rhIsNotifSoundEnabled() {
-  try { return localStorage.getItem(RH_NOTIF_SOUND_KEY) !== '0'; } catch (e) { return true; }
-}
-function rhSetNotifSoundEnabled(enabled) {
-  try { localStorage.setItem(RH_NOTIF_SOUND_KEY, enabled ? '1' : '0'); } catch (e) {}
+async function rhFetchVapidPublicKey() {
+  if (__rhVapidPublicKeyCache !== null) return __rhVapidPublicKeyCache;
   try {
-    if (typeof updateBadges === 'function') updateBadges();
-    if (typeof window.paintDeskNotifItems === 'function') window.paintDeskNotifItems();
-    if (typeof window.rhRenderMobileNotifBar === 'function') window.rhRenderMobileNotifBar();
+    var client = await getSb();
+    var res = await client.rpc('rh_get_push_public_config', { p_token: getToken() || null });
+    if (res && !res.error && res.data && res.data.vapid_public_key) {
+      __rhVapidPublicKeyCache = String(res.data.vapid_public_key).trim();
+      return __rhVapidPublicKeyCache;
+    }
   } catch (e) {}
-  return !!enabled;
-}
-function rhUnlockNotifAudio() {
   try {
-    var AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!__rhAudioCtx) __rhAudioCtx = new AudioCtx();
-    if (__rhAudioCtx.state === 'suspended' && typeof __rhAudioCtx.resume === 'function') {
-      __rhAudioCtx.resume().catch(function () {});
+    var resp = await fetch(SUPABASE_URL + '/functions/v1/approver-digest-push?action=public_key', {
+      method: 'GET',
+      headers: { apikey: SUPABASE_ANON_KEY }
+    });
+    if (resp && resp.ok) {
+      var json = await resp.json();
+      if (json && json.vapidPublicKey) {
+        __rhVapidPublicKeyCache = String(json.vapidPublicKey).trim();
+        return __rhVapidPublicKeyCache;
+      }
     }
-    return __rhAudioCtx;
-  } catch (e) { return null; }
+  } catch (e) {}
+  return '';
 }
-function rhPlayNotificationChime(force) {
+
+async function rhEnsurePushSubscription(forceAsk) {
   try {
-    if (!force && !rhIsNotifSoundEnabled()) return false;
-    var ctx = rhUnlockNotifAudio();
-    if (!ctx || typeof ctx.createOscillator !== 'function') return false;
-    var playSeq = function () {
-      var now = ctx.currentTime;
-      var notes = [
-        { freq: 880, start: 0, dur: 0.14, gain: 0.14 },
-        { freq: 1174.66, start: 0.12, dur: 0.16, gain: 0.16 },
-        { freq: 1318.51, start: 0.25, dur: 0.26, gain: 0.15 }
-      ];
-      notes.forEach(function (n) {
-        var osc = ctx.createOscillator();
-        var g = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(n.freq, now + n.start);
-        g.gain.setValueAtTime(0.0001, now + n.start);
-        g.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
-        osc.connect(g);
-        g.connect(ctx.destination);
-        osc.start(now + n.start);
-        osc.stop(now + n.start + n.dur + 0.02);
+    if (!S || !S.user || !S.user.nik || !S.approver) return false;
+    if (typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    var perm = Notification.permission;
+    if (perm === 'default' && forceAsk && typeof Notification.requestPermission === 'function') {
+      perm = await Notification.requestPermission();
+    }
+    if (typeof rhRenderPushOptInBars === 'function') rhRenderPushOptInBars();
+    if (perm !== 'granted') return false;
+    var reg = await navigator.serviceWorker.ready;
+    if (!reg || !reg.pushManager) return false;
+    var sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      var vapidPub = await rhFetchVapidPublicKey();
+      if (!vapidPub) return false;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: rhBase64UrlToUint8Array(vapidPub)
       });
-    };
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      ctx.resume().then(playSeq).catch(function () {});
-    } else {
-      playSeq();
     }
+    if (!sub) return false;
+    var subJson = (typeof sub.toJSON === 'function') ? sub.toJSON() : {};
+    var endpoint = sub.endpoint || subJson.endpoint || '';
+    var keys = subJson.keys || {};
+    if (!endpoint || !keys.p256dh || !keys.auth) return false;
+    var client = await getSb();
+    var token = getToken();
+    if (!token) return false;
+    await client.rpc('rh_upsert_push_subscription', {
+      p_token: token,
+      p_endpoint: endpoint,
+      p_p256dh: keys.p256dh,
+      p_auth: keys.auth,
+      p_user_agent: String((navigator && navigator.userAgent) || '').slice(0, 300)
+    });
     return true;
-  } catch (e) { return false; }
+  } catch (e) {
+    console.warn('[ReHolz] Push subscription skipped:', e && e.message || e);
+    return false;
+  }
 }
-if (typeof document !== 'undefined' && !window.__rhAudioUnlockBound) {
-  window.__rhAudioUnlockBound = true;
-  document.addEventListener('pointerdown', rhUnlockNotifAudio, { passive: true, once: true });
-  document.addEventListener('keydown', rhUnlockNotifAudio, { passive: true, once: true });
+
+async function rhUnsubscribePushOnLogout() {
+  try {
+    var token = getToken();
+    var endpoint = null;
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      var reg = await navigator.serviceWorker.getRegistration('./');
+      if (reg && reg.pushManager) {
+        var sub = await reg.pushManager.getSubscription();
+        if (sub) endpoint = sub.endpoint || null;
+      }
+    }
+    if (token) {
+      var client = await getSb();
+      await client.rpc('rh_remove_push_subscription', { p_token: token, p_endpoint: endpoint });
+    }
+  } catch (e) {}
 }
-window.rhIsNotifSoundEnabled = rhIsNotifSoundEnabled;
-window.rhSetNotifSoundEnabled = rhSetNotifSoundEnabled;
-window.rhPlayNotificationChime = rhPlayNotificationChime;
+
+async function rhShowSemiRealtimeDigestNotification(digest) {
+  try {
+    if (!digest || Number(digest.pending_total || 0) <= 0) return false;
+    if (typeof updateBadges === 'function') {
+      if (S && S.approver) {
+        S.pendingTotal = Math.max(Number(S.pendingTotal || 0), Number(digest.pending_total || 0));
+      }
+      updateBadges();
+    }
+    if (typeof refreshPending === 'function') refreshPending().catch(function () {});
+    if (typeof window.RHDeskApi === 'object' && typeof window.paintDeskNotifItems === 'function') {
+      window.paintDeskNotifItems();
+    }
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    var title = digest.title || ('Ada ' + digest.pending_total + ' Pengajuan yang menunggu Approval Anda');
+    var body = digest.body || 'Ketuk untuk meninjau & memproses persetujuan.';
+    var tag = 'reholz-approver-10wib-' + String(digest.digest_date || 'daily');
+    var opts = {
+      body: body,
+      icon: './assets/pwa-192x192.png',
+      badge: './assets/pwa-192x192.png',
+      tag: tag,
+      renotify: false,
+      silent: false,
+      vibrate: [220, 100, 220, 100, 280],
+      requireInteraction: true,
+      data: { url: './?open=approvals' }
+    };
+    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+      var reg = await navigator.serviceWorker.ready;
+      if (reg && typeof reg.getNotifications === 'function') {
+        var existing = await reg.getNotifications({ tag: tag });
+        if (existing && existing.length > 0) return true; // Sudah diterima lewat Web Push.
+      }
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, opts);
+        return true;
+      }
+    }
+    new Notification(title, opts);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function rhStartRealtimeDigestListener() {
+  try {
+    if (!S || !S.user || !S.user.nik || !S.approver) return false;
+    var nik = String(S.user.nik).trim();
+    if (!nik) return false;
+    if (__rhDigestRealtimeChannel && __rhDigestRealtimeNik === nik) return true;
+    rhStopRealtimeDigestListener();
+    var client = await getSb();
+    __rhDigestRealtimeNik = nik;
+    __rhDigestRealtimeChannel = client
+      .channel('rh-approver-digest-' + nik)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'hris_approval_digest_logs',
+          filter: 'employee_id=eq.' + nik
+        },
+        function (payload) {
+          if (payload && payload.new) rhShowSemiRealtimeDigestNotification(payload.new);
+        }
+      )
+      .subscribe();
+    return true;
+  } catch (e) {
+    console.warn('[ReHolz] Realtime digest listener unavailable:', e && e.message || e);
+    return false;
+  }
+}
+
+function rhStopRealtimeDigestListener() {
+  try {
+    if (__rhDigestRealtimeChannel && sb && typeof sb.removeChannel === 'function') {
+      sb.removeChannel(__rhDigestRealtimeChannel);
+    }
+  } catch (e) {}
+  __rhDigestRealtimeChannel = null;
+  __rhDigestRealtimeNik = '';
+}
+
+function rhRenderPushOptInBars() {
+  var show = !!(
+    S && S.user && S.approver &&
+    typeof Notification !== 'undefined' &&
+    Notification.permission === 'default' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window
+  );
+  var mobBar = document.getElementById('rhPushOptInBar');
+  if (mobBar) {
+    if (!show) {
+      mobBar.style.display = 'none';
+      mobBar.innerHTML = '';
+    } else {
+      mobBar.style.display = 'flex';
+      mobBar.innerHTML =
+        '<span>Aktifkan notifikasi perangkat agar pemberitahuan Approval jam 10:00 WIB masuk seperti pesan HP.</span>' +
+        '<button type="button" class="rh-push-optin-btn" id="rhMobilePushEnableBtn">Aktifkan</button>';
+      var mb = document.getElementById('rhMobilePushEnableBtn');
+      if (mb) mb.onclick = function () { rhEnsurePushSubscription(true); };
+    }
+  }
+  var deskBar = document.getElementById('rkPushOptInBar');
+  if (deskBar) {
+    if (!show) {
+      deskBar.style.display = 'none';
+      deskBar.innerHTML = '';
+    } else {
+      deskBar.style.display = 'flex';
+      deskBar.innerHTML =
+        '<span>Notifikasi Approval 10:00 WIB belum diizinkan di perangkat ini.</span>' +
+        '<button type="button" class="rk-mini primary" id="rkDeskPushEnableBtn">Aktifkan Notifikasi</button>';
+      var db = document.getElementById('rkDeskPushEnableBtn');
+      if (db) db.onclick = function (ev) { ev.stopPropagation(); rhEnsurePushSubscription(true); };
+    }
+  }
+}
+
+function rhInitBackendNotifications() {
+  rhRenderPushOptInBars();
+  if (!S || !S.user || !S.approver) {
+    rhStopRealtimeDigestListener();
+    return;
+  }
+  rhStartRealtimeDigestListener();
+  rhEnsurePushSubscription(false);
+}
+
+function rhCleanupBackendNotifications() {
+  rhStopRealtimeDigestListener();
+  rhUnsubscribePushOnLogout();
+  rhRenderPushOptInBars();
+}
 
 var RH_MIGRATION_VAULT_STORAGE_KEY = 'rh_migration_vault_v1';
 var RH_COLAB_DIRECT_URL = 'https://colab.research.google.com/github/hrmbm/reholz/blob/main/colab/ReHolz_Full_Supabase_Migration.ipynb';
@@ -8827,7 +8967,10 @@ window.rhFormatTime24 = rhFormatTime24;
 window.rhShouldNotifyGlobalError = rhShouldNotifyGlobalError;
 window.rhEmpComboOptions = rhEmpComboOptions;
 window.rhEmpComboValue = rhEmpComboValue;
-window.rhComputeApproverNotificationState = rhComputeApproverNotificationState;
+window.rhInitBackendNotifications = rhInitBackendNotifications;
+window.rhCleanupBackendNotifications = rhCleanupBackendNotifications;
+window.rhEnsurePushSubscription = rhEnsurePushSubscription;
+window.rhRenderPushOptInBars = rhRenderPushOptInBars;
 window.rhNormalizeWorkRules = rhNormalizeWorkRules;
 window.rhNormalizeMigrationVault = rhNormalizeMigrationVault;
 window.rhNormalizeMigrationConfigPayload = rhNormalizeMigrationConfigPayload;
@@ -9461,7 +9604,7 @@ function registerAppServiceWorker() {
       rhPerformReleaseReload('sw-update').catch(function () { window.__rhSwReloading = false; });
     });
   }
-  return navigator.serviceWorker.register('./sw.js?v=97', { scope: './', updateViaCache: 'none' }).then(function(registration) {
+  return navigator.serviceWorker.register('./sw.js?v=98', { scope: './', updateViaCache: 'none' }).then(function(registration) {
     if (registration && typeof registration.addEventListener === 'function' && !registration.__rhUpdateBound) {
       registration.__rhUpdateBound = true;
       registration.addEventListener('updatefound', function () {
@@ -11153,6 +11296,7 @@ function doLogin() {
 function doLogout() {
   SESSION_GEN++;
   try { sessionStorage.removeItem('rh_just_rebooted'); } catch (e) {}
+  if (typeof rhCleanupBackendNotifications === 'function') rhCleanupBackendNotifications();
   resetRuntimeState();
   clearAllSession();
   S.user = null;
@@ -11723,6 +11867,7 @@ function loadBootstrap(options) {
     // Bootstrap profile is authoritative; refresh the HYBRID/Superadmin reimbursement menu after login.
     syncReimbursementMenuVisibility();
     updateBadges();
+    if (typeof rhInitBackendNotifications === 'function') rhInitBackendNotifications();
     loadTeam();
     loadMyRequests();
     // Warm role-authorized employee summaries and photo bytes in the background; never block dashboard entry.
@@ -11740,7 +11885,7 @@ function loadBootstrap(options) {
   });
 }
 
-function rhSyncPwaBadgeAndReminder(badgeCount, pending, unread) {
+function rhSyncPwaBadgeAndReminder(badgeCount) {
   try {
     document.title = badgeCount > 0 ? ('(' + (badgeCount > 99 ? '99+' : badgeCount) + ') ReHolz HRIS') : 'ReHolz HRIS';
     if (typeof navigator !== 'undefined') {
@@ -11749,196 +11894,25 @@ function rhSyncPwaBadgeAndReminder(badgeCount, pending, unread) {
         else if (typeof navigator.clearAppBadge === 'function') navigator.clearAppBadge().catch(function () {});
       }
       if ('serviceWorker' in navigator) {
-        var queue = (typeof DATA !== 'undefined' && DATA && DATA.appr) || {};
-        var breakdown = {
-          absensi: Array.isArray(queue.absensi) ? queue.absensi.length : 0,
-          cuti: Array.isArray(queue.cuti) ? queue.cuti.length : 0,
-          reimbursement: Array.isArray(queue.reimbursement) ? queue.reimbursement.length : 0,
-          checkpoints: Array.isArray(queue.checkpoints) ? queue.checkpoints.length : 0
-        };
-        var computed = rhComputeApproverNotificationState(queue, new Date(), '');
-        var isAppr = !!(S && S.approver);
-        var soundOn = rhIsNotifSoundEnabled();
-        var cleanPending = Math.max(0, Number(pending != null ? pending : computed.totalPending));
-        var payload = {
-          type: 'SET_APP_BADGE',
-          count: badgeCount,
-          badgeCount: badgeCount,
-          pendingTotal: cleanPending,
-          unreadTotal: unread,
-          enabled: isAppr,
-          isApprover: isAppr,
-          soundEnabled: soundOn,
-          approverName: (S && S.user && S.user.nama) || '',
-          summaryText: computed.body,
-          breakdown: breakdown,
-          state: {
-            enabled: isAppr,
-            isApprover: isAppr,
-            pendingTotal: cleanPending,
-            badgeCount: badgeCount,
-            soundEnabled: soundOn,
-            approverName: (S && S.user && S.user.nama) || '',
-            summaryText: computed.body,
-            breakdown: breakdown
-          }
-        };
+        var payload = { type: 'SET_APP_BADGE', badgeCount: Math.max(0, Number(badgeCount || 0)) };
         if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage(payload);
         if (navigator.serviceWorker.ready) {
           navigator.serviceWorker.ready.then(function (reg) {
             if (reg && reg.active) reg.active.postMessage(payload);
-            if (reg && reg.periodicSync && typeof reg.periodicSync.register === 'function') {
-              reg.periodicSync.register('reholz-approver-10wib', { minInterval: 60 * 60 * 1000 }).catch(function () {});
-            }
           }).catch(function () {});
         }
       }
     }
-    if (typeof rhCheck10WibApproverNotification === 'function') rhCheck10WibApproverNotification(false);
-    if (typeof rhRenderMobileNotifBar === 'function') rhRenderMobileNotifBar();
+    if (typeof rhRenderPushOptInBars === 'function') rhRenderPushOptInBars();
   } catch (e) {}
 }
 
-function rhGet10WibLastNotifiedKey() {
-  var nik = String(S && S.user && S.user.nik || 'anon').trim();
-  return 'rh_approver_notif_10wib_' + nik;
-}
-
-function rhCheck10WibApproverNotification(manualTest) {
-  try {
-    if (!S || !S.user || (!S.approver && !manualTest)) return false;
-    var queue = (DATA && DATA.appr) || {};
-    var lastIso = '';
-    try { lastIso = localStorage.getItem(rhGet10WibLastNotifiedKey()) || ''; } catch (e) {}
-    var info = rhComputeApproverNotificationState(queue, new Date(), manualTest ? '' : lastIso);
-    if (!manualTest && !info.shouldNotify) return false;
-    var soundEnabled = rhIsNotifSoundEnabled();
-    var title = info.title;
-    var body = info.body;
-    if (manualTest && info.totalPending <= 0) {
-      title = 'Ada 0 Pengajuan yang menunggu Approval Anda';
-      body = 'Pengingat harian Approver (10:00 WIB) aktif. Notifikasi akan berbunyi saat ada pengajuan menunggu approval.';
-    }
-    if (manualTest) {
-      rhPlayNotificationChime(true);
-    } else if (soundEnabled) {
-      rhPlayNotificationChime(false);
-    }
-    if (typeof Notification === 'undefined') return !!manualTest;
-    if (Notification.permission !== 'granted') return false;
-    var opts = {
-      body: body,
-      icon: './assets/pwa-192x192.png',
-      badge: './assets/pwa-192x192.png',
-      tag: manualTest ? 'reholz-approver-test' : ('reholz-approver-10wib-' + info.todayWib),
-      renotify: true,
-      silent: !soundEnabled,
-      vibrate: soundEnabled ? [220, 100, 220, 100, 280] : undefined,
-      requireInteraction: info.totalPending > 0,
-      actions: [{ action: 'open', title: 'Buka Approval' }],
-      data: { open: 'approvals' }
-    };
-    var shown = false;
-    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
-      navigator.serviceWorker.ready.then(function (reg) {
-        if (reg && reg.active) {
-          reg.active.postMessage({ type: 'APPROVER_REMINDER_CHECK', forceTest: !!manualTest });
-        } else if (reg && typeof reg.showNotification === 'function') {
-          reg.showNotification(title, opts).catch(function () {
-            try { new Notification(title, opts); } catch (e) {}
-          });
-        } else {
-          try { new Notification(title, opts); } catch (e) {}
-        }
-      }).catch(function () {
-        try { new Notification(title, opts); } catch (e) {}
-      });
-      shown = true;
-    } else {
-      new Notification(title, opts);
-      shown = true;
-    }
-    if (shown && !manualTest) {
-      try { localStorage.setItem(rhGet10WibLastNotifiedKey(), info.todayWib); } catch (e) {}
-    }
-    return shown;
-  } catch (e) { return false; }
-}
-window.rhCheck10WibApproverNotification = rhCheck10WibApproverNotification;
-
-function rhRenderMobileNotifBar() {
-  var bar = document.getElementById('rhMobileNotifBar');
-  if (!bar) return;
-  if (!S || !S.user || !S.approver) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
-  var perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
-  var soundOn = rhIsNotifSoundEnabled();
-  var permText = perm === 'granted' ? 'Aktif (10:00 WIB)' : (perm === 'denied' ? 'Diblokir browser' : (perm === 'unsupported' ? 'Browser tidak dukung' : 'Belum diizinkan'));
-  bar.style.display = 'flex';
-  bar.innerHTML =
-    '<div class="rh-mobile-notif-meta"><b>Notifikasi &amp; Nada Approval</b><span>Status: ' + esc(permText) + ' · Nada: ' + (soundOn ? 'Aktif' : 'Senyap') + '</span></div>' +
-    '<div class="rh-mobile-notif-btns">' +
-      (perm !== 'granted' && perm !== 'unsupported' ? '<button type="button" class="rh-mn-btn primary" id="rhMobileNotifEnableBtn">Aktifkan</button>' : '') +
-      '<button type="button" class="rh-mn-btn" id="rhMobileNotifSoundBtn">' + (soundOn ? '🔊 Nada Aktif' : '🔇 Senyap') + '</button>' +
-      '<button type="button" class="rh-mn-btn" id="rhMobileNotifTestBtn">Tes Notif</button>' +
-    '</div>';
-  var enBtn = document.getElementById('rhMobileNotifEnableBtn');
-  if (enBtn) enBtn.onclick = function () {
-    rhUnlockNotifAudio();
-    if (typeof Notification !== 'undefined') {
-      Notification.requestPermission().then(function () {
-        rhRenderMobileNotifBar();
-        if (typeof updateBadges === 'function') updateBadges();
-      });
-    }
-  };
-  var sBtn = document.getElementById('rhMobileNotifSoundBtn');
-  if (sBtn) sBtn.onclick = function () {
-    var next = !rhIsNotifSoundEnabled();
-    rhUnlockNotifAudio();
-    rhSetNotifSoundEnabled(next);
-    if (next) rhPlayNotificationChime(true);
-    toast(next ? 'Nada notifikasi diaktifkan.' : 'Nada notifikasi disenyapkan.');
-  };
-  var tBtn = document.getElementById('rhMobileNotifTestBtn');
-  if (tBtn) tBtn.onclick = function () {
-    rhUnlockNotifAudio();
-    var p = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
-    if (p === 'default' && typeof Notification.requestPermission === 'function') {
-      Notification.requestPermission().then(function () {
-        rhRenderMobileNotifBar();
-        rhCheck10WibApproverNotification(true);
-        toast('Notifikasi & nada pengingat dikirim.');
-      });
-      return;
-    }
-    var ok = rhCheck10WibApproverNotification(true);
-    toast(ok ? 'Notifikasi & nada pengingat dikirim.' : 'Nada diputar. Aktifkan izin notifikasi browser untuk popup layar.');
-  };
-}
-window.rhRenderMobileNotifBar = rhRenderMobileNotifBar;
-
-function rhInit10WibApproverTimer() {
-  if (!window.__rh10WibTimer) {
-    window.__rh10WibTimer = setInterval(function () {
-      rhCheck10WibApproverNotification(false);
-    }, 60000);
-  }
-  if (!window.__rh10WibWakeBound && typeof document !== 'undefined') {
-    window.__rh10WibWakeBound = true;
-    var onWake = function () {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      rhCheck10WibApproverNotification(false);
-    };
-    document.addEventListener('visibilitychange', onWake);
-    window.addEventListener('focus', onWake);
-  }
+function rhBindSwOpenApprovalsListener() {
   if (!window.__rhSwMsgBound && typeof navigator !== 'undefined' && navigator.serviceWorker) {
     window.__rhSwMsgBound = true;
     navigator.serviceWorker.addEventListener('message', function (ev) {
       var msg = ev && ev.data ? ev.data : {};
-      if (msg.type === 'REHOLZ_PLAY_NOTIF_SOUND') {
-        rhPlayNotificationChime(false);
-      } else if (msg.type === 'REHOLZ_OPEN_APPROVALS') {
+      if (msg.type === 'REHOLZ_OPEN_APPROVALS') {
         try {
           if (document.body && document.body.classList.contains('rh-desk-on') && window.RHDeskApi && typeof window.RHDeskApi.go === 'function') {
             window.RHDeskApi.go('my-approvals');
@@ -11951,7 +11925,7 @@ function rhInit10WibApproverTimer() {
     });
   }
 }
-rhInit10WibApproverTimer();
+rhBindSwOpenApprovalsListener();
 
 function updateBadges() {
   var pending = Math.max(0, Number(S.pendingTotal || 0));
@@ -11964,7 +11938,7 @@ function updateBadges() {
   if (b2) { b2.textContent = pending > 99 ? '99+' : String(pending); b2.style.display = pending ? 'inline-block' : 'none'; }
   var deskBadge = $('rkNotifBadge');
   if (deskBadge) { deskBadge.textContent = total > 99 ? '99+' : String(total); deskBadge.style.display = total ? 'inline-flex' : 'none'; }
-  rhSyncPwaBadgeAndReminder(S && S.approver ? pending : total, pending, unread);
+  rhSyncPwaBadgeAndReminder(S && S.approver ? pending : total);
 }
 // Bridge for classic desktop script and legacy inline handlers. The core app is an ES module.
 window.updateBadges = updateBadges;
@@ -16144,7 +16118,7 @@ function completeMyNotificationTitle(n) {
 window.completeMyNotificationTitle = completeMyNotificationTitle;
 
 function renderNotifs(force) {
-  if (typeof rhRenderMobileNotifBar === 'function') rhRenderMobileNotifBar();
+  if (typeof rhRenderPushOptInBars === 'function') rhRenderPushOptInBars();
   var userKey = String(S.user && S.user.nik || '');
   if (!force && RH_NOTIF_STATE.mobileUser === userKey && RH_NOTIF_STATE.mobileAt && Date.now() - RH_NOTIF_STATE.mobileAt < 180000 && RH_NOTIF_STATE.mobileHtml) {
     $('paneNotif').innerHTML = RH_NOTIF_STATE.mobileHtml;
@@ -18841,7 +18815,7 @@ function downloadAppHtml() {
         </div>
         <div class="rk-notif-tabs" role="tablist" aria-label="Jenis notifikasi"><button type="button" class="on" id="rkNotifTabApprovals" data-rk-notif-tab="approvals" role="tab" aria-selected="true">Perlu persetujuan <span id="rkNotifApprovalCount">0</span></button><button type="button" id="rkNotifTabPersonal" data-rk-notif-tab="personal" role="tab" aria-selected="false">Untuk Anda <span id="rkNotifPersonalCount">0</span></button></div>
         <div class="rk-notif-list" id="rkNotifList"><div class="rk-empty">Buka notifikasi untuk memuat pembaruan.</div></div>
-        <div class="rk-notif-reminder-bar" id="rkNotifReminderBar"></div>
+        <div class="rk-push-optin-bar" id="rkPushOptInBar" style="display:none"></div>
       </section>
     </div>
     <div class="rk-user-wrap">
@@ -29358,48 +29332,7 @@ function renderIncentiveFormulaPage(){
     var bell = document.getElementById('rkNotifToggle');
     if (bell) { bell.classList.toggle('has-notifications', total > 0); bell.setAttribute('aria-label', total ? ('Notifikasi, ' + total + ' belum dibaca/perlu tindakan') : 'Notifikasi'); }
     if (typeof window.updateBadges === 'function') window.updateBadges();
-    var remBar = document.getElementById('rkNotifReminderBar');
-    if (remBar) {
-      if (S && S.approver) {
-        var perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
-        var sndOn = typeof rhIsNotifSoundEnabled === 'function' ? rhIsNotifSoundEnabled() : true;
-        remBar.style.display = 'flex';
-        remBar.innerHTML = '<span>Pengingat 10:00 WIB: <b>' + (perm === 'granted' ? 'Aktif' : (perm === 'denied' ? 'Diblokir browser' : 'Belum diizinkan')) + '</b></span>' +
-          '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          '<button type="button" class="rk-mini ' + (sndOn ? 'ok' : 'ghost') + '" id="rkNotifSoundBtn" title="Aktif/nonaktifkan nada notifikasi">' + (sndOn ? 'Nada Aktif' : 'Senyap') + '</button>' +
-          (perm !== 'granted' && perm !== 'unsupported' ? '<button type="button" class="rk-mini primary" id="rkNotifEnableBtn">Aktifkan</button>' : '') +
-          '<button type="button" class="rk-mini ghost" id="rkNotifTest10Btn">Tes Notif</button>' +
-          '</div>';
-        var sndBtn = document.getElementById('rkNotifSoundBtn');
-        if (sndBtn) sndBtn.onclick = function (ev) {
-          ev.stopPropagation();
-          var next = !(typeof rhIsNotifSoundEnabled === 'function' && rhIsNotifSoundEnabled());
-          if (typeof rhSetNotifSoundEnabled === 'function') rhSetNotifSoundEnabled(next);
-          if (next && typeof rhPlayNotificationChime === 'function') rhPlayNotificationChime(true);
-          rkToast(next ? 'Nada notifikasi diaktifkan.' : 'Nada notifikasi disenyapkan.');
-        };
-        var enBtn = document.getElementById('rkNotifEnableBtn');
-        if (enBtn) enBtn.onclick = function (ev) {
-          ev.stopPropagation();
-          if (typeof rhUnlockNotifAudio === 'function') rhUnlockNotifAudio();
-          if (typeof Notification !== 'undefined') Notification.requestPermission().then(function () {
-            paintDeskNotifItems();
-            if (typeof rhSyncPwaBadgeAndReminder === 'function') rhSyncPwaBadgeAndReminder(true);
-          });
-        };
-        var t10Btn = document.getElementById('rkNotifTest10Btn');
-        if (t10Btn) t10Btn.onclick = function (ev) {
-          ev.stopPropagation();
-          if (typeof rhUnlockNotifAudio === 'function') rhUnlockNotifAudio();
-          var ok = typeof window.rhCheck10WibApproverNotification === 'function' ? window.rhCheck10WibApproverNotification(true) : false;
-          if (!ok && typeof rhPlayNotificationChime === 'function') rhPlayNotificationChime(true);
-          if (!ok) rkToast('Nada diputar. Aktifkan izin notifikasi browser/PWA untuk pop-up pengingat.');
-          else rkToast('Notifikasi pengingat & nada approver dikirim.');
-        };
-      } else {
-        remBar.style.display = 'none';
-      }
-    }
+    if (typeof window.rhRenderPushOptInBars === 'function') window.rhRenderPushOptInBars();
     if (!shown.length) {
       list.innerHTML = '<div class="rk-notif-empty">' + (activeDeskNotifTab === 'approvals' ? 'Tidak ada pengajuan yang perlu persetujuan.' : 'Belum ada notifikasi untuk Anda.') + '</div>';
       return;
@@ -33457,14 +33390,9 @@ body.rh-desk-on .rk-cuti-detail-actions button:disabled {
 .rk-time24-wrap { display: inline-flex; align-items: center; gap: 6px; width: 100%; }
 .rk-time24-wrap select { min-width: 68px; text-align: center; }
 .rk-time24-wrap span { font-weight: 800; color: #365040; }
-.rk-notif-reminder-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid #E4ECE6; background: #F7FAF8; font-size: 11px; color: #3D5948; flex-wrap: wrap; }
-.rk-mini.ok { background: #E7F5EC; color: #0E6245; border-color: #A8D5B9; font-weight: 700; }
-.rh-mobile-notif-bar { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid #D8E5DC; background: #F4FAF6; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #24402E; }
-.rh-mobile-notif-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.rh-mobile-notif-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.rh-mobile-notif-btn { border: 1px solid #C6D8CC; background: #FFFFFF; color: #1F3D2B; border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; }
-.rh-mobile-notif-btn.primary { background: #007850; border-color: #007850; color: #FFFFFF; }
-.rh-mobile-notif-btn.ok { background: #E6F4EC; border-color: #9CCCB0; color: #0B5E3F; }
+.rk-push-optin-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-top: 1px solid #E4ECE6; background: #F4FAF6; font-size: 11.5px; color: #24402E; flex-wrap: wrap; }
+.rh-push-optin-bar { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid #D8E5DC; background: #F4FAF6; display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: #24402E; }
+.rh-push-optin-btn { border: 0; border-radius: 8px; padding: 7px 12px; font-size: 11.5px; font-weight: 700; background: #007850; color: #FFFFFF; cursor: pointer; white-space: nowrap; }
 .rh-area-warn-card { max-width: 420px; width: 92vw; text-align: left; padding: 20px; border-radius: 16px; background: #FFFFFF; }
 .rh-area-warn-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 8px; background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 10px; }
 .rh-area-warn-title { margin: 0 0 8px; font-size: 17px; font-weight: 800; color: #16261C; }

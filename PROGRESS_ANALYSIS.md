@@ -102,3 +102,30 @@ Dokumen ini mencatat seluruh **rencana kerja**, **hasil baca/analisa**, dan **se
   - `node --test tests/pure-logic.test.mjs` (termasuk parsing `vm.Script` untuk seluruh blok `<script>` inline di `index.html`): **7/7 Passed (0 Failed)**.
   - HTTP Check `http://127.0.0.1:3000/`: **200 OK**.
   - Build & Lint (`compile_applet` & `lint_applet`): Lolos bersih.
+
+---
+
+### Segmen 6 — Penghapusan Total Mekanisme Notifikasi Lama & Pembangunan Arsitektur Backend Jam 10:00 WIB (Selesai)
+- **Analisa & Perubahan Arah (ACC Pengguna)**:
+  - Pendekatan lama di sisi klien (timer `setInterval`, penyimpanan state di IndexedDB `reholz_pwa_notif_v1`, `periodicsync`, pembangkit nada sintetis Web Audio `rhPlayNotificationChime`, tombol `Tes Notif`, tombol `Nada Aktif/Senyap`, bilah `#rhMobileNotifBar` dan `#rkNotifReminderBar`) dibatalkan karena notifikasi harus dipicu dari **backend setiap jam 10:00 WIB** dan diterima frontend secara semi-realtime maupun saat PWA ditutup (layaknya pesan WA/SMS dengan suara bawaan perangkat).
+- **Implementasi Backend Database & Edge Function**:
+  - File baru `/database/migrations/20261209_backend_10wib_push_and_realtime_notifications.sql`:
+    - Tabel `public.hris_push_subscriptions` (menyimpan endpoint Web Push per karyawan/perangkat, RLS tertutup untuk klien).
+    - Tabel `public.hris_approval_digest_logs` (`UNIQUE (digest_date, employee_id)`), dipublikasikan ke `supabase_realtime` dengan kebijakan `SELECT` aman tanpa PII agar aplikasi yang terbuka menerima pembaruan semi-realtime.
+    - RPC klien: `rh_get_push_public_config`, `rh_upsert_push_subscription`, dan `rh_remove_push_subscription`.
+    - RPC internal `rh_collect_daily_approver_digests`: menghitung total pengajuan pending (`absensi`, `pengajuan_cuti`, `hr_reimbursement_requests`, `sales_checkpoints`) per approver aktif termasuk **delegasi aktif** (`rh_delegators_for_actor` & `rh_actor_has_superadmin_delegation`) dan hanya mencatat/mengirim jika `pending_total > 0`.
+    - Jadwal `pg_cron` `'reholz-approver-10wib-digest'` pada **`'0 3 * * *'`** (10:00 WIB setiap hari) memanggil `rh_trigger_10wib_digest_job()` -> `pg_net` -> Edge Function `approver-digest-push`.
+  - File baru `/database/Schema/edge_functions/functions/approver-digest-push/index.ts`:
+    - Menyediakan endpoint `public_key` untuk membaca `VAPID_PUBLIC_KEY`.
+    - Memverifikasi `x-digest-secret` (`DIGEST_WORKER_SECRET`) atau `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>`, memanggil `rh_collect_daily_approver_digests`, mengirim Web Push terenkripsi (`npm:web-push@3.6.7`, `TTL: 43200`, `urgency: 'high'`) ke setiap perangkat approver, menonaktifkan endpoint kedaluwarsa (`404`/`410`), dan memperbarui status kirim log.
+- **Pembersihan Total & Integrasi Frontend + Service Worker**:
+  - `/sw.js` diperbarui ke **`v98-backend-push-notif`** (`RH_SHELL_CACHE = 'rehholz-app-shell-v98'`, `RH_EXPECTED_HTML_RELEASE = 'v14.20.0-backend-push'`): menghapus seluruh kode timer/IndexedDB/chime (`RH_NOTIF_DB_NAME`, `maybeShow10WibApproverNotification`, `periodicsync`, `APPROVER_REMINDER_CHECK`, `REHOLZ_PLAY_NOTIF_SOUND`), mempertahankan penyelarasan badge ikon (`SET_APP_BADGE`), serta menambahkan handler event `push` murni dari backend (`silent: false`, `renotify: true`, `vibrate`, ketuk untuk membuka Approval).
+  - `/index.html` diperbarui ke **`v14.20.0-backend-push`** (`./sw.js?v=98`): menghapus bersih seluruh blok `rhComputeApproverNotificationState`, `RH_NOTIF_SOUND_KEY` / Web Audio synthesizer, `rhCheck10WibApproverNotification`, `rhRenderMobileNotifBar`, `rhInit10WibApproverTimer`, `#rhMobileNotifBar`, `#rkNotifReminderBar`, serta CSS terkait; menggantinya dengan pendaftaran `PushManager` (`rhEnsurePushSubscription`, `rhUnsubscribePushOnLogout`), langganan semi-realtime `hris_approval_digest_logs` (`rhStartRealtimeDigestListener` + deduplikasi `tag` via `reg.getNotifications`), sinkronisasi status approver dinamis saat delegasi berubah (`rhApplyWorkRulesToRuntime`), dan bilah opt-in izin Push minimal (`#rhPushOptInBar` / `#rkPushOptInBar`) yang hanya tampil bila izin browser masih `'default'`.
+
+### Segmen 7 — Pembaruan Unit Test & Verifikasi Akhir Arsitektur Notifikasi Backend (Selesai)
+- Pembaruan `/tests/pure-logic.test.mjs`: menambahkan validasi penghapusan seluruh token notifikasi timer/chime lama di `index.html` & `sw.js`, sekaligus verifikasi penuh pipeline Web Push, Supabase Realtime, migrasi SQL `20261209`, dan Edge Function `approver-digest-push`.
+- Hasil Verifikasi:
+  - `node --check sw.js`: Lolos tanpa error sintaks.
+  - `node --test tests/pure-logic.test.mjs`: **8/8 Passed (0 Failed)** (termasuk validasi sintaks `vm.Script` untuk seluruh inline `<script>` di `index.html`).
+  - HTTP Check `http://127.0.0.1:3000/`: **200 OK**.
+  - Build & Lint (`compile_applet` & `lint_applet`): Lolos bersih.

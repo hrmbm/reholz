@@ -11,6 +11,14 @@ const sqlMig = fs.readFileSync(
   path.join(ROOT, 'database/migrations/20261208_dashboard_delegation_reimbursement_incentive_fixes.sql'),
   'utf8'
 );
+const sqlNotifMig = fs.readFileSync(
+  path.join(ROOT, 'database/migrations/20261209_backend_10wib_push_and_realtime_notifications.sql'),
+  'utf8'
+);
+const edgeDigestFn = fs.readFileSync(
+  path.join(ROOT, 'database/Schema/edge_functions/functions/approver-digest-push/index.ts'),
+  'utf8'
+);
 
 function extractScriptBlocks(html) {
   const blocks = [];
@@ -64,33 +72,84 @@ test('HTML inline scripts and service worker parse without syntax errors', () =>
   }, 'sw.js syntax error');
 });
 
-test('PWA Service Worker & index.html release/cache versions match v14.19.0-hris-fixes / v97', () => {
-  assert.match(swJs, /RH_SW_RELEASE\s*=\s*'v97-hris-audit-fixes'/);
-  assert.match(swJs, /RH_SHELL_CACHE\s*=\s*'rehholz-app-shell-v97'/);
-  assert.match(swJs, /RH_EXPECTED_HTML_RELEASE\s*=\s*'v14\.19\.0-hris-fixes'/);
-  assert.match(indexHtml, /<meta\s+name="reholz-release"\s+content="v14\.19\.0-hris-fixes">/);
-  assert.match(indexHtml, /sw\.js\?v=97/);
+test('PWA Service Worker & index.html release/cache versions match v14.20.0-backend-push / v98', () => {
+  assert.match(swJs, /RH_SW_RELEASE\s*=\s*'v98-backend-push-notif'/);
+  assert.match(swJs, /RH_SHELL_CACHE\s*=\s*'rehholz-app-shell-v98'/);
+  assert.match(swJs, /RH_EXPECTED_HTML_RELEASE\s*=\s*'v14\.20\.0-backend-push'/);
+  assert.match(indexHtml, /<meta\s+name="reholz-release"\s+content="v14\.20\.0-backend-push">/);
+  assert.match(indexHtml, /sw\.js\?v=98/);
 });
 
-test('Phone-style 10:00 WIB Approver notification uses exact phrasing and sound/vibrate options', () => {
-  assert.match(swJs, /Ada \$\{pendingTotal\} Pengajuan yang menunggu Approval Anda/);
-  assert.match(swJs, /vibrate:\s*soundEnabled\s*\?\s*\[220,\s*100,\s*220,\s*100,\s*280\]/);
-  assert.match(swJs, /renotify:\s*true/);
-  assert.match(swJs, /REHOLZ_PLAY_NOTIF_SOUND/);
+test('Legacy client-side 10:00 WIB notification timers and Web Audio chime code are completely removed', () => {
+  const removedFrontendTokens = [
+    'rhComputeApproverNotificationState',
+    'RH_NOTIF_SOUND_KEY',
+    'rhIsNotifSoundEnabled',
+    'rhSetNotifSoundEnabled',
+    'rhPlayNotificationChime',
+    'rhCheck10WibApproverNotification',
+    'rhRenderMobileNotifBar',
+    'rhInit10WibApproverTimer',
+    'rhMobileNotifBar',
+    'rkNotifReminderBar',
+    'rkNotifTest10Btn',
+    'rkNotifSoundBtn',
+    'REHOLZ_PLAY_NOTIF_SOUND',
+    'periodicsync',
+    'APPROVER_REMINDER_CHECK'
+  ];
+  for (const token of removedFrontendTokens) {
+    assert.equal(indexHtml.includes(token), false, `Legacy notification token still present in index.html: ${token}`);
+  }
 
-  const ctx = loadSlice(
-    'function rhComputeApproverNotificationState(',
-    'var RH_NOTIF_SOUND_KEY ='
-  );
-  const st = ctx.rhComputeApproverNotificationState(
-    { absensi: 4, cuti: 3, reimbursement: 2, checkpoints: 1 },
-    new Date('2026-12-08T03:05:00.000Z'), // 10:05 WIB
-    ''
-  );
-  assert.equal(st.totalPending, 10);
-  assert.equal(st.shouldNotify, true);
-  assert.equal(st.title, 'Ada 10 Pengajuan yang menunggu Approval Anda');
-  assert.match(st.body, /4 Presensi/);
+  const removedSwTokens = [
+    'RH_NOTIF_DB_NAME',
+    'reholz_pwa_notif_v1',
+    'maybeShow10WibApproverNotification',
+    'notifyOpenClientsToPlayChime',
+    'getWibClock',
+    'REHOLZ_PLAY_NOTIF_SOUND',
+    'APPROVER_REMINDER_CHECK',
+    'periodicsync',
+    'reholz-approver-10wib\''
+  ];
+  for (const token of removedSwTokens) {
+    assert.equal(swJs.includes(token), false, `Legacy notification token still present in sw.js: ${token}`);
+  }
+});
+
+test('Backend 10:00 WIB pg_cron + Web Push + Supabase Realtime pipeline is wired end-to-end', () => {
+  // Service worker handles OS push notifications natively (silent: false)
+  assert.match(swJs, /self\.addEventListener\('push'/);
+  assert.match(swJs, /silent:\s*false/);
+  assert.match(swJs, /renotify:\s*true/);
+  assert.match(swJs, /vibrate:\s*\[220,\s*100,\s*220,\s*100,\s*280\]/);
+  assert.match(swJs, /REHOLZ_OPEN_APPROVALS/);
+
+  // Frontend subscribes to PushManager & Supabase Realtime digest table
+  assert.match(indexHtml, /rh_get_push_public_config/);
+  assert.match(indexHtml, /rh_upsert_push_subscription/);
+  assert.match(indexHtml, /rh_remove_push_subscription/);
+  assert.match(indexHtml, /hris_approval_digest_logs/);
+  assert.match(indexHtml, /approver-digest-push\?action=public_key/);
+  assert.match(indexHtml, /rhInitBackendNotifications/);
+  assert.match(indexHtml, /rhCleanupBackendNotifications/);
+
+  // SQL migration schedules 10:00 WIB ('0 3 * * *' UTC) & collects digests including delegations
+  assert.match(sqlNotifMig, /hris_push_subscriptions/);
+  assert.match(sqlNotifMig, /hris_approval_digest_logs/);
+  assert.match(sqlNotifMig, /supabase_realtime/);
+  assert.match(sqlNotifMig, /rh_collect_daily_approver_digests/);
+  assert.match(sqlNotifMig, /rh_delegators_for_actor/);
+  assert.match(sqlNotifMig, /rh_actor_has_superadmin_delegation/);
+  assert.match(sqlNotifMig, /'0 3 \* \* \*'/);
+  assert.match(sqlNotifMig, /rh_trigger_10wib_digest_job/);
+
+  // Edge function sends encrypted Web Push notifications
+  assert.match(edgeDigestFn, /webpush\.sendNotification/);
+  assert.match(edgeDigestFn, /rh_collect_daily_approver_digests/);
+  assert.match(edgeDigestFn, /rh_mark_digest_push_result/);
+  assert.match(edgeDigestFn, /rh_deactivate_push_endpoint/);
 });
 
 test('rhComputeIncentiveRowTotals honors flexible excluded_components (partial and ALL)', () => {
